@@ -69,12 +69,26 @@ async function buildWorkerScript(link, user) {
   // default, so custom-field templates render fully in worker deployments too.
   if (templateConfig && Array.isArray(templateConfig.fields)) {
     const linkFieldMap = { title: 'title_text', message: 'message_text', button_text: 'button_text', file_name: 'file_name', pages: 'pages' };
+    // Per-link values for custom (non-column) template fields, stored as JSON
+    // in links.custom_fields (or passed through as an object by the backend).
+    let customFields = null;
+    if (link && link.custom_fields) {
+      if (typeof link.custom_fields === 'string') {
+        try { customFields = JSON.parse(link.custom_fields); } catch (e) { customFields = null; }
+      } else if (typeof link.custom_fields === 'object') {
+        customFields = link.custom_fields;
+      }
+    }
     templateConfig.fields.forEach(function (f) {
       if (!f || !f.key) return;
       const ph = '{{' + String(f.key).toUpperCase() + '}}';
       if (templateHTML.indexOf(ph) === -1) return;
       const lp = linkFieldMap[f.key] || f.key;
-      const val = (link && link[lp] != null && link[lp] !== '') ? link[lp] : getConfigDefault(f.key, '');
+      const cv = (customFields && typeof customFields === 'object') ? customFields[f.key] : undefined;
+      let val;
+      if (cv != null && cv !== '') val = cv;
+      else if (link && link[lp] != null && link[lp] !== '') val = link[lp];
+      else val = getConfigDefault(f.key, '');
       templateHTML = templateHTML.split(ph).join(String(val));
     });
   }

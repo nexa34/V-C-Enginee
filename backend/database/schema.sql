@@ -65,6 +65,7 @@ CREATE TABLE links (
     title_text VARCHAR(255),
     message_text TEXT,
     button_text VARCHAR(128),
+    custom_fields TEXT,
     background_blur INT DEFAULT 4,
     blob_url_enabled TINYINT(1) DEFAULT 0,
     copy_to_open TINYINT(1) DEFAULT 0,

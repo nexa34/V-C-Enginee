@@ -269,6 +269,18 @@
 
                 <div class="form-group"><label>Recipient Email</label><input type="text" id="recipientEmail" placeholder="user@example.com" style="font-size:12px;"></div>
 
+        <!-- Template-specific fields (rendered dynamically from config.json) -->
+        <div id="templateFieldsSection" style="display:none;margin-bottom:14px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text-muted);font-family:var(--font-heading);text-transform:uppercase;letter-spacing:0.06em;" onclick="toggleTemplateFields()">
+                <i class="fas fa-sliders-h" style="color:var(--accent);"></i>
+                <span>Customize template fields</span>
+                <i class="fas fa-chevron-down" id="templateFieldsArrow" style="margin-left:auto;font-size:10px;transition:transform 0.2s;"></i>
+            </label>
+            <div id="templateFieldsFields" style="display:none;margin-top:12px;padding:14px;background:rgba(255,180,0,0.04);border:1px solid rgba(255,180,0,0.16);border-radius:8px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;" id="templateFieldsContainer"></div>
+            </div>
+        </div>
+
         <!-- Toggles -->
         <div style="border-top:1px solid var(--border);margin:14px 0;padding-top:14px;">
             <div class="toggle-row">
@@ -404,6 +416,77 @@
             if (buttonDefault && !buttonTextEl.value) {
                 buttonTextEl.value = buttonDefault;
             }
+
+            // Render dynamic controls for template-specific fields (subtitle,
+            // date, reference, org_name, address, etc.)
+            renderTemplateFields(templateKey);
+        }
+
+        // Toggle the template-specific fields collapsible
+        function toggleTemplateFields() {
+            const f = document.getElementById('templateFieldsFields');
+            const a = document.getElementById('templateFieldsArrow');
+            f.style.display = f.style.display === 'none' ? 'block' : 'none';
+            a.style.transform = f.style.display === 'block' ? 'rotate(180deg)' : '';
+        }
+
+        // Render dynamic inputs for template fields that aren't covered by the
+        // fixed form controls (title, message, button, file_name, pages). Uses
+        // the config default as placeholder so an empty value falls back to it.
+        function renderTemplateFields(templateKey, existingValues) {
+            var container = document.getElementById('templateFieldsContainer');
+            var section = document.getElementById('templateFieldsSection');
+            if (!container) return;
+            container.innerHTML = '';
+
+            var tmpl = allTemplates.find(function(t) {
+                return (t.template_key || t.name) === templateKey;
+            });
+            if (!tmpl) { if (section) section.style.display = 'none'; return; }
+
+            var config = {};
+            if (typeof tmpl.config_json === 'string') {
+                try { config = JSON.parse(tmpl.config_json); } catch(e) {}
+            } else if (tmpl.config_json) {
+                config = tmpl.config_json;
+            }
+            if (!config || !Array.isArray(config.fields)) { if (section) section.style.display = 'none'; return; }
+
+            var standardKeys = ['title', 'message', 'button_text', 'file_name', 'pages'];
+            var fields = config.fields.filter(function(f) {
+                return f && f.key && standardKeys.indexOf(f.key) === -1;
+            });
+            if (!fields.length) { if (section) section.style.display = 'none'; return; }
+
+            if (section) section.style.display = '';
+            fields.forEach(function(f) {
+                var dflt = f.default !== undefined ? String(f.default) : '';
+                var cur = (existingValues && existingValues[f.key] !== undefined && existingValues[f.key] !== '') ? String(existingValues[f.key]) : '';
+                var label = (f.label || f.key);
+                var isTextarea = f.type === 'textarea';
+                var inputId = 'tf_' + f.key;
+                var baseStyle = 'font-size:12px;';
+                var inputAttrs = 'id="' + inputId + '" data-cfkey="' + f.key + '" placeholder="' + String(dflt).replace(/"/g, '&quot;') + '" style="' + baseStyle + (isTextarea ? 'width:100%;padding:8px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;color:var(--text-main);resize:vertical;min-height:60px;outline:none;' : '') + '"';
+                var wrapStyle = isTextarea ? 'grid-column:1 / -1;' : '';
+                var control = isTextarea
+                    ? '<textarea rows="2" maxlength="500" ' + inputAttrs + '>' + String(cur).replace(/</g, '&lt;') + '</textarea>'
+                    : '<input type="text" maxlength="255" ' + inputAttrs + (cur ? ' value="' + String(cur).replace(/"/g, '&quot;') + '"' : '') + '>';
+                container.insertAdjacentHTML('beforeend',
+                    '<div class="form-group" style="' + wrapStyle + '"><label>' + label + '</label>' + control + '</div>'
+                );
+            });
+        }
+
+        // Collect non-empty template-specific field values for the link payload.
+        function collectCustomFields() {
+            var out = {};
+            var inputs = document.querySelectorAll('#templateFieldsContainer [data-cfkey]');
+            for (var i = 0; i < inputs.length; i++) {
+                var key = inputs[i].getAttribute('data-cfkey');
+                var val = (inputs[i].value || '').trim();
+                if (key && val !== '') out[key] = val;
+            }
+            return Object.keys(out).length ? out : null;
         }
 
         // Close template picker on outside click
@@ -626,6 +709,7 @@
                 title_text: document.getElementById('pageTitle')?.value || null,
                 message_text: document.getElementById('pageMessage')?.value || null,
                 button_text: document.getElementById('buttonText').value,
+                custom_fields: collectCustomFields(),
                 recipient_email: document.getElementById('recipientEmail')?.value || null,
                 background_blur: parseInt(document.getElementById('bgBlur').value),
                 custom_bg_url: document.getElementById('customBgUrl') ? document.getElementById('customBgUrl').value || null : null,

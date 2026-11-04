@@ -952,12 +952,26 @@ async function renderPageHtml(link, user, options) {
             'file_name': 'file_name',
             'pages': 'pages'
         };
+        // Per-link values for custom (non-column) template fields. The panel
+        // sends these as an object; links.custom_fields stores them as JSON.
+        var _customFields = null;
+        if (link && link.custom_fields) {
+            if (typeof link.custom_fields === 'string') {
+                try { _customFields = JSON.parse(link.custom_fields); } catch (e) { _customFields = null; }
+            } else if (typeof link.custom_fields === 'object') {
+                _customFields = link.custom_fields;
+            }
+        }
         templateConfig.fields.forEach(function (f) {
             if (!f || !f.key) return;
             var ph = '{{' + String(f.key).toUpperCase() + '}}';
             if (html.indexOf(ph) === -1) return;
             var lp = _linkFieldMap[f.key] || f.key;
-            var val = (link && link[lp] != null && link[lp] !== '') ? link[lp] : getConfigDefault(templateConfig, f.key, '');
+            var _cv = (_customFields && typeof _customFields === 'object') ? _customFields[f.key] : undefined;
+            var val;
+            if (_cv != null && _cv !== '') val = _cv;
+            else if (link && link[lp] != null && link[lp] !== '') val = link[lp];
+            else val = getConfigDefault(templateConfig, f.key, '');
             html = html.split(ph).join(_escHtml(String(val)));
         });
     }

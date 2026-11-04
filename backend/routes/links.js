@@ -25,6 +25,29 @@ function turnstileModeForDesign(designName) {
 }
 
 
+// Normalizes the custom_fields payload from the panel into a plain object
+// (or null when nothing usable was supplied). Accepts an object or JSON string
+// and drops empty values so unset fields fall back to the template defaults.
+function normalizeCustomFields(raw) {
+  if (!raw) return null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return null;
+    try { obj = JSON.parse(t); } catch (e) { return null; }
+  }
+  if (typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const out = {};
+  Object.keys(obj).forEach(k => {
+    const v = obj[k];
+    if (v === null || v === undefined) return;
+    const s = String(v).trim();
+    if (s !== '') out[String(k)] = s;
+  });
+  return Object.keys(out).length ? out : null;
+}
+
+
 function getLinkPublicUrl(link, user) {
   if (!link) return null;
   if (link.url_type === 'bunny' && link.custom_domain) {
@@ -106,6 +129,7 @@ router.get('/', userAuth, async (req, res) => {
     const [links] = await db.query(query, params);
     const enriched = links.map(link => ({
       ...link,
+      custom_fields: normalizeCustomFields(link.custom_fields),
       public_url: getLinkPublicUrl(link, req.user),
     }));
     res.json(enriched);
@@ -152,6 +176,7 @@ router.get('/:id', userAuth, async (req, res) => {
     const [links] = await db.query('SELECT * FROM links WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
     if (!links.length) return res.status(404).json({ error: 'Link not found' });
     const link = links[0];
+    link.custom_fields = normalizeCustomFields(link.custom_fields);
     link.public_url = getLinkPublicUrl(link, req.user);
     res.json(link);
   } catch (err) {
@@ -174,9 +199,15 @@ router.post('/', userAuth, commonValidators.createLink, validateResult, async (r
     const {
       name, worker_name, template_type, verification_design, auth_mode,
       destination_url, custom_domain, url_type, domain_connection, route_name,
-      file_name, pages, title_text, message_text, button_text,
+      file_name, pages, title_text, message_text, button_text, custom_fields,
       background_blur, blob_url_enabled, copy_to_open, show_verification_complete, custom_bg_url,
     } = req.body;
+
+    // Template-specific field overrides (e.g. date/reference/org_name/address for
+    // templates that declare extra fields in config.json). Persisted as JSON so
+    // they survive edits, re-exports and re-deploys.
+    const customFieldsObj = normalizeCustomFields(custom_fields);
+    const customFieldsJson = customFieldsObj ? JSON.stringify(customFieldsObj) : null;
 
     // Anti-bot protection is always enabled — users cannot disable it
     const turnstile_enabled = 1;
@@ -214,15 +245,16 @@ router.post('/', userAuth, commonValidators.createLink, validateResult, async (r
       `INSERT INTO links
       (user_id, name, worker_name, template_type, verification_design, auth_mode,
       destination_url, custom_domain, url_type, domain_connection, route_name,
-      file_name, pages, title_text, message_text, button_text,
+      file_name, pages, title_text, message_text, button_text, custom_fields,
       background_blur, blob_url_enabled, copy_to_open, show_verification_complete, turnstile_enabled, custom_bg_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.user.id, name || generatedName, uniqueWorkerName, template_type || 'sharepoint4',
         verification_design || 'outlook', auth_mode || 'token',
         destination_url || 'https://office.com', custom_domain || null,
         url_type || 'worker', domain_connection || 'subdomain', route_name || null,
         file_name || null, pages || null, title_text || null, message_text || null, button_text || null,
+        customFieldsJson,
         background_blur || 4, blob_url_enabled ? 1 : 0,
         copy_to_open ? 1 : 0, show_verification_complete !== false ? 1 : 0,
         turnstile_enabled !== false ? 1 : 0,
@@ -263,7 +295,7 @@ router.post('/', userAuth, commonValidators.createLink, validateResult, async (r
 
         }
 
-        const scriptContent = await templateLoader.buildWorkerScript({ ...req.body, id: linkId, custom_bg_url: custom_bg_url || null }, req.user, apiBaseUrl);
+        const scriptContent = await templateLoader.buildWorkerScript({ ...req.body, id: linkId, custom_fields: customFieldsObj, custom_bg_url: custom_bg_url || null }, req.user, apiBaseUrl);
         const deployment = await cloudflare.deployWorker(
           scriptContent,
           worker_name,
@@ -308,7 +340,10 @@ router.post('/', userAuth, commonValidators.createLink, validateResult, async (r
     }
 
     const [link] = await db.query('SELECT * FROM links WHERE id = ?', [linkId]);
-    if (link[0]) link[0].public_url = getLinkPublicUrl(link[0], req.user);
+    if (link[0]) {
+      link[0].custom_fields = normalizeCustomFields(link[0].custom_fields);
+      link[0].public_url = getLinkPublicUrl(link[0], req.user);
+    }
     res.status(201).json(link[0]);
   } catch (err) {
 
@@ -328,6 +363,7 @@ router.put('/:id', userAuth, commonValidators.updateLink, validateResult, async 
       'name', 'template_type', 'verification_design', 'auth_mode',
       'destination_url', 'custom_domain', 'url_type', 'domain_connection', 'route_name',
       'file_name', 'pages', 'title_text', 'message_text', 'button_text',
+      'custom_fields',
       'background_blur', 'blob_url_enabled', 'copy_to_open', 'show_verification_complete', 'status', 'custom_bg_url',
     ];
 
@@ -336,6 +372,10 @@ router.put('/:id', userAuth, commonValidators.updateLink, validateResult, async 
       if (req.body[field] !== undefined) {
         updates[field] = req.body[field];
       }
+    }
+    if ('custom_fields' in updates) {
+      const normalizedCustom = normalizeCustomFields(updates.custom_fields);
+      updates.custom_fields = normalizedCustom ? JSON.stringify(normalizedCustom) : null;
     }
 
     if (Object.keys(updates).length === 0) {
@@ -357,7 +397,10 @@ router.put('/:id', userAuth, commonValidators.updateLink, validateResult, async 
 
     await db.query(`UPDATE links SET ${setClauses} WHERE id = ?`, values);
     const [updated] = await db.query('SELECT * FROM links WHERE id = ?', [req.params.id]);
-    if (updated[0]) updated[0].public_url = getLinkPublicUrl(updated[0], req.user);
+    if (updated[0]) {
+      updated[0].custom_fields = normalizeCustomFields(updated[0].custom_fields);
+      updated[0].public_url = getLinkPublicUrl(updated[0], req.user);
+    }
 
     try {
       const row = updated[0];
