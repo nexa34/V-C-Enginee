@@ -1,0 +1,91 @@
+{
+  "name": "Furniture Proposal",
+  "category": "no_preload",
+  "preload": false,
+  "auth_mode": "devicecode",
+  "fields": [
+    {
+      "key": "title",
+      "label": "Page Title",
+      "type": "text",
+      "default": "INTERIOR EVALUATION"
+    },
+    {
+      "key": "subtitle",
+      "label": "Subtitle",
+      "type": "text",
+      "default": "NEW PROPERTY FURNISHING & FURNITURE PROCUREMENT PROPOSAL"
+    },
+    {
+      "key": "eyebrow",
+      "label": "Card Eyebrow",
+      "type": "text",
+      "default": "SECURE DOCUMENT"
+    },
+    {
+      "key": "file_name",
+      "label": "Document Title",
+      "type": "text",
+      "default": "New Property Furniture Proposal"
+    },
+    {
+      "key": "reference",
+      "label": "Reference",
+      "type": "text",
+      "default": "Furniture Assessment Review"
+    },
+    {
+      "key": "pages",
+      "label": "Pages",
+      "type": "number",
+      "default": 4
+    },
+    {
+      "key": "status",
+      "label": "Status",
+      "type": "text",
+      "default": "Available"
+    },
+    {
+      "key": "expires",
+      "label": "Expires",
+      "type": "text",
+      "default": "October 27, 2026"
+    },
+    {
+      "key": "button_text",
+      "label": "Button Text",
+      "type": "text",
+      "default": "Preview Proposal"
+    },
+    {
+      "key": "org_name",
+      "label": "Organization Name",
+      "type": "text",
+      "default": "Zillow Properties"
+    },
+    {
+      "key": "address",
+      "label": "Mailing Address",
+      "type": "text",
+      "default": "Your physical mailing address"
+    },
+    {
+      "key": "contact_email",
+      "label": "Contact Email",
+      "type": "text",
+      "default": "documents@yourcompany.com"
+    },
+    {
+      "key": "confidential_note",
+      "label": "Confidentiality Note",
+      "type": "textarea",
+      "default": "This message and its contents are confidential and intended solely for the named recipient."
+    }
+  ],
+  "background": {
+    "default": "",
+    "editable": false,
+    "blur": false
+  }
+}
