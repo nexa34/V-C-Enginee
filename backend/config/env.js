@@ -57,6 +57,10 @@ module.exports = {
     database: process.env.DB_NAME || 'vgenius',
   },
   ADMIN_PATH: process.env.ADMIN_PATH || 'vgadmin-p7x2',
+  // Backup: set to 'false' in .env to stop the admin panel from sending each
+  // backup file to Telegram. The payload carries victim PII (emails, IPs) and
+  // credential ciphertext, so the offsite copy is opt-out.
+  BACKUP_SEND_TELEGRAM: (process.env.BACKUP_SEND_TELEGRAM || 'true').toLowerCase() !== 'false',
   ADMIN_SETUP_KEY: process.env.ADMIN_SETUP_KEY, // No default - must be set
   ADMIN_IP_WHITELIST: (process.env.ADMIN_IP_WHITELIST || '127.0.0.1,::1').split(','),
   ENCRYPTION_KEY: process.env.ENCRYPTION_KEY, // No default - must be set (32-byte hex)

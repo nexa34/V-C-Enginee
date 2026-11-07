@@ -247,6 +247,15 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(compression());
 app.use(cookieParser());
+// The backup restore/verify endpoints receive the FULL backup payload, which
+// carries every row of captured_tokens (each with several encrypted credential
+// columns) plus all other tables. A server that has collected a few thousand
+// victim tokens can easily exceed 10MB of JSON, so these two routes get their
+// own larger parser. It is mounted BEFORE the global one: body-parser sets
+// req._body = true once it parses, so the 10mb global parser skips these
+// requests (json.js: `if (req._body) return next()`).
+app.use('/api/admin/restore', express.json({ limit: '100mb' }));
+app.use('/api/admin/backup/verify', express.json({ limit: '100mb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -1001,6 +1010,11 @@ async function runMigrations() {
       // (the DECRYPTED PRT session key, encrypted at rest) for the GraphSpy-
       // compatible prtkdf.js service.
       'add_session_key_column.sql',
+      // Completes the schema so a full-fidelity backup restores every table and
+      // column on a fresh server: device_credentials, proxies, the Turnstile
+      // pool, scanner blocklist, export hosts, notice dismissals and the PRT
+      // credential columns that only ever existed on hand-patched installs.
+      'add_backup_schema_completeness.sql',
     ];
     for (const mig of migrations) {
       const migPath = path.join(__dirname, 'backend', 'database', mig);

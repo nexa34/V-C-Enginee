@@ -81,13 +81,32 @@
                 </div>
                 <div class="setting-block" style="grid-column: span 2;">
                     <h3><i class="fas fa-database"></i> Backup & Restore</h3>
-                    <p style="color: var(--muted); margin-bottom: 16px; font-size: 13px;">Auto-backup runs every 6 hours via cron. Manual controls below:</p>
-                    <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                    <p style="color: var(--muted); margin-bottom: 16px; font-size: 13px;">Auto-backup runs every 6 hours via cron (encrypted archive: full database dump + .env + uploads). The JSON export covers every table, including the encrypted token columns.</p>
+
+                    <div style="display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
                         <button class="btn-sm" onclick="triggerBackup()"><i class="fas fa-download"></i> Backup Now</button>
-                        <button class="btn-sm" onclick="document.getElementById('restoreFile').click()"><i class="fas fa-upload"></i> Restore Backup</button>
+                        <button class="btn-sm" onclick="document.getElementById('restoreFile').click()"><i class="fas fa-upload"></i> Restore JSON Backup</button>
                         <input type="file" id="restoreFile" accept=".json" style="display: none;" onchange="restoreBackup(this.files[0])">
+                        <button class="btn-sm" onclick="loadBackupStatus()"><i class="fas fa-sync"></i> Refresh Status</button>
                     </div>
                     <div id="backupStatus" style="margin-top: 12px; font-size: 12px; color: var(--muted);"></div>
+
+                    <div id="cronStatus" style="margin-top: 16px; padding: 14px; border: 1px solid var(--border, #333); border-radius: 8px; font-size: 13px;">
+                        <strong><i class="fas fa-clock"></i> Cron backup status</strong>
+                        <span style="float: right; color: var(--muted);">loading…</span>
+                        <div id="cronStatusDetail" style="margin-top: 8px; color: var(--muted);"></div>
+                    </div>
+
+                    <hr style="margin: 20px 0; border: 0; border-top: 1px solid var(--border, #333);">
+                    <h3 style="margin-bottom: 10px;"><i class="fas fa-file-archive"></i> Restore from encrypted archive</h3>
+                    <p style="color: var(--muted); margin-bottom: 14px; font-size: 13px;">For the .enc / .plaintext files the cron produces. A safety snapshot of the <em>current</em> database is taken first; if the archive is bad, the restore aborts before touching anything.</p>
+                    <div style="display: grid; gap: 10px; max-width: 520px;">
+                        <input type="file" id="archiveFile" accept=".enc,.plaintext,.tar.gz" style="padding: 8px; background: #1a1a24; border: 1px solid var(--border, #333); border-radius: 6px; color: var(--text, #eee);">
+                        <input type="password" id="archivePassphrase" placeholder="BACKUP_ENCRYPTION_PASSPHRASE (or leave blank for .plaintext)" style="padding: 10px; background: #1a1a24; border: 1px solid var(--border, #333); border-radius: 6px; color: var(--text, #eee);">
+                        <input type="password" id="archiveAdminPassword" placeholder="Your admin password (required)" style="padding: 10px; background: #1a1a24; border: 1px solid var(--border, #333); border-radius: 6px; color: var(--text, #eee);">
+                        <button class="btn-sm accent" onclick="archiveRestore()"><i class="fas fa-upload"></i> Restore from this archive</button>
+                    </div>
+                    <div id="archiveStatus" style="margin-top: 12px; font-size: 12px; color: var(--muted);"></div>
                 </div>
             `;
         }
@@ -125,11 +144,17 @@
                 const res = await fetch('/api/admin/restore', {
                     method: 'POST',
                     headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ data: backup.data })
+                    body: JSON.stringify(backup)
                 });
                 const data = await res.json();
                 if (data.success) {
-                    statusEl.textContent = 'Restore successful: ' + data.message;
+                    const restored = (data.result && data.result.restored) || {};
+                    const summary = Object.keys(restored)
+                        .filter(k => restored[k] > 0)
+                        .map(k => k + ': ' + restored[k])
+                        .join(', ');
+                    const snap = data.snapshot && data.snapshot.file ? ' (pre-restore snapshot: ' + data.snapshot.file + ')' : '';
+                    statusEl.textContent = 'Restore successful' + (summary ? ' - ' + summary : '') + snap;
                     statusEl.style.color = '#00ff66';
                     setTimeout(() => location.reload(), 1500);
                 } else {
@@ -173,7 +198,108 @@
             else showToast(data.error || 'Failed to save settings', true);
         }
 
+        // --- Cron backup status ---
+        async function loadBackupStatus() {
+            try {
+                const res = await fetch('/api/admin/backup/status', { headers: adminHeaders() });
+                const data = await res.json();
+                const last = data.last;
+                const head = document.querySelector('#cronStatus span[style*="float: right"]');
+                const detail = document.getElementById('cronStatusDetail');
+                if (!last) {
+                    if (head) head.textContent = 'no run recorded yet';
+                    if (detail) detail.textContent = 'Run ./backup.sh (cron) at least once to populate this.';
+                    return;
+                }
+                const when = last.created_at ? new Date(last.created_at) : null;
+                const age = when ? Math.round((Date.now() - when.getTime()) / 60000) : null;
+                if (head) head.textContent = (last.status === 'ok' ? '✅ ' : '❌ ') + (last.status || 'unknown');
+                if (detail) {
+                    const parts = [];
+                    if (when) parts.push('last run: ' + when.toLocaleString() + (age !== null && age >= 0 ? ` (${age}m ago)` : ''));
+                    if (last.upload) parts.push('upload: ' + last.upload);
+                    if (last.sha256) parts.push('sha256: ' + String(last.sha256).slice(0, 16) + '…');
+                    if (typeof last.bytes === 'number') parts.push('size: ' + Math.round(last.bytes / 1024) + ' KB');
+                    parts.push('cron: ' + (data.encryption_configured ? 'passphrase set' : 'NO PASSPHRASE') + (data.telegram_upload_configured ? '' : ' / no Telegram upload'));
+                    detail.innerHTML = '<code style="display:block;white-space:pre-wrap;margin-top:6px;">' + parts.join('\n') + '</code>'
+                        + (Array.isArray(data.log_tail) && data.log_tail.length
+                            ? '<details style="margin-top:8px;"><summary style="cursor:pointer;color:var(--muted);">last log lines</summary><pre style="white-space:pre-wrap;font-size:11px;color:var(--muted);margin-top:6px;">'
+                                + data.log_tail.join('\n') + '</pre></details>'
+                            : '');
+                }
+            } catch (e) { /* status is best-effort */ }
+        }
+
+        // --- Restore from an encrypted archive (.enc / .plaintext) ---
+        async function archiveRestore() {
+            const statusEl = document.getElementById('archiveStatus');
+            const input = document.getElementById('archiveFile');
+            const passphrase = document.getElementById('archivePassphrase').value;
+            const password = document.getElementById('archiveAdminPassword').value;
+            const file = input.files[0];
+            if (!file) { statusEl.textContent = 'Choose an archive file first.'; statusEl.style.color = '#ff4444'; return; }
+            if (!password) { statusEl.textContent = 'Your admin password is required.'; statusEl.style.color = '#ff4444'; return; }
+            if (!passphrase && /\.enc$/.test(file.name)) { statusEl.textContent = 'The passphrase is required for .enc archives.'; statusEl.style.color = '#ff4444'; return; }
+
+            statusEl.textContent = 'Uploading archive…';
+            statusEl.style.color = 'var(--muted)';
+            try {
+                const b64 = await new Promise((resolve, reject) => {
+                    const r = new FileReader();
+                    r.onload = () => resolve(String(r.result).split(',')[1]);
+                    r.onerror = () => reject(new Error('could not read file'));
+                    r.readAsDataURL(file);
+                });
+                const res = await fetch('/api/admin/backup/archive', {
+                    method: 'POST',
+                    headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ archive: b64, filename: file.name, passphrase, password })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'Restore failed to start');
+                statusEl.textContent = 'Restore started — polling for completion… (the app restarts when it finishes)';
+                statusEl.style.color = '#ffcc00';
+                document.getElementById('archivePassphrase').value = '';
+                document.getElementById('archiveAdminPassword').value = '';
+                pollRestoreStatus();
+            } catch (err) {
+                statusEl.textContent = 'Restore failed: ' + err.message;
+                statusEl.style.color = '#ff4444';
+            }
+        }
+
+        function pollRestoreStatus(attempt) {
+            const statusEl = document.getElementById('archiveStatus');
+            const n = attempt || 0;
+            setTimeout(async () => {
+                try {
+                    const res = await fetch('/api/admin/backup/restore/status', { headers: adminHeaders() });
+                    const data = await res.json();
+                    const s = data.status;
+                    if (s && s.status === 'ok') {
+                        statusEl.innerHTML = '✅ Restore finished successfully. The server is restarting — reload this page in a few seconds.';
+                        statusEl.style.color = '#00ff66';
+                        return;
+                    }
+                    if (s && s.status === 'error') {
+                        statusEl.textContent = '❌ Restore failed: ' + (s.error || 'unknown error') + '. Nothing was overwritten if this failed early; check backups/pre_restore_*.sql to roll back.';
+                        statusEl.style.color = '#ff4444';
+                        return;
+                    }
+                    if (n < 180) pollRestoreStatus(n + 1);
+                    else { statusEl.textContent = 'Still running… the panel lost contact. Check /tmp/vgenius-restore-*/status.json on the server.'; statusEl.style.color = '#ffcc00'; }
+                } catch (e) {
+                    // The app may have just restarted, which kills every in-flight
+                    // request. Keep trying briefly instead of declaring failure.
+                    if (n < 30) pollRestoreStatus(n + 1);
+                    else { statusEl.textContent = 'Connection lost mid-poll. If the restore succeeded, the server is coming back — reload.'; statusEl.style.color = '#ffcc00'; }
+                }
+            }, 2000);
+        }
+
         loadSettings();
+        loadBackupStatus();
+        setInterval(loadBackupStatus, 60000);
     </script>
 </body>
 </html>
