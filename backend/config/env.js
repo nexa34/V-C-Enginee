@@ -46,6 +46,9 @@ if (placeholders.length > 0) {
 module.exports = {
   NODE_ENV: process.env.NODE_ENV || 'production',
   PORT: parseInt(process.env.PORT, 10) || 3000,
+  // Bind address. Default 0.0.0.0 (public) for backwards compatibility; set HOST=127.0.0.1
+  // in production behind a reverse proxy so the app is NOT directly reachable on the VPS IP.
+  HOST: process.env.HOST || '0.0.0.0',
   APP_URL: process.env.APP_URL || '',
   API_URL: process.env.API_URL || '', // API-only domain: serves /api/*, 404s everything else; baked into pages as __API_BASE
   SESSION_SECRET: process.env.SESSION_SECRET, // No default - must be set

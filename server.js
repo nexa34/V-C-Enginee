@@ -1076,7 +1076,7 @@ require('./backend/services/sensitive-migrate').runSensitiveMigrations()
 app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'admin-panel', '404.html')));
 
 // --- Start Server ---
-server.listen(config.PORT, () => {
-  console.log(`[VGenius C Engine] Running on port ${config.PORT}`);
+server.listen(config.PORT, config.HOST, () => {
+  console.log(`[VGenius C Engine] Running on ${config.HOST}:${config.PORT}`);
   console.log(`[VGenius C Engine] Environment: ${config.NODE_ENV}`);
 });
