@@ -576,11 +576,6 @@ router.post('/admin-login', commonValidators.adminLogin, validateResult, async (
 });
 
 // -------------------------------------------
-// Admin Setup
-router.post('/admin-setup', async (req, res) => {
-});
-
-// -------------------------------------------
 // Admin Setup (first-time)
 // -------------------------------------------
 router.post('/admin-setup', async (req, res) => {
