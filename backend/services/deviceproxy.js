@@ -17,6 +17,31 @@ const devicemanager = require('./devicemanager');
 const dcdiag = require('../utils/dcdiag');
 const ioHolder = require('./io');
 
+// ─── Diagnostics helpers for the Microsoft device-code calls ─────
+// The previous code logged `String(data)`, which prints "[object Object]"
+// for the very JSON body we needed to see. These two turn a response or
+// axios error into something a journal line can carry.
+function msBodyPreview(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v.slice(0, 300);
+  try { return JSON.stringify(v).slice(0, 300); } catch (e) { return String(v).slice(0, 300); }
+}
+
+function describeMsError(err) {
+  const r = err && err.response;
+  if (r) {
+    const d = r.data;
+    if (d && typeof d === 'object') {
+      if (d.error) return (d.error + (d.error_description ? ': ' + String(d.error_description).slice(0, 200) : ''));
+      return 'http_' + r.status + ' ' + msBodyPreview(d);
+    }
+    return 'http_' + r.status + (typeof d === 'string' && d ? ' ' + d.slice(0, 200) : '');
+  }
+  return err && err.message ? err.message : String(err);
+}
+
+const GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
 // In-memory job store (for active device code flows)
 const activeJobs = new Map();
 
@@ -62,10 +87,19 @@ async function startDeviceFlow(mode, jwtToken, apiBaseUrl, reqOptions) {
     // or a self-hosted page) may supply the link-specific tenant / client id;
     // fall back to the global config when it does not.
     const tenant = (reqOptions && reqOptions.tenant) || config.AZURE_TENANT || 'common';
-    const clientId = (reqOptions && reqOptions.clientId) || config.AZURE_CLIENT_ID || '29d9ed98-a469-4536-ade2-f981bc1d605e';
+    const clientId = String((reqOptions && reqOptions.clientId) || config.AZURE_CLIENT_ID || '29d9ed98-a469-4536-ade2-f981bc1d605e').trim();
     const deviceCodeScope = 'https://graph.microsoft.com/.default openid offline_access';
-    const deviceCodeUrl = `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/devicecode`;
-    dcdiag.log('ms_devicecode user_id=' + user_id + ' link_id=' + link_id + ' tenant=' + tenant + ' client_id=' + String(clientId).substring(0, 8) + '...');
+    const deviceCodeUrl = `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/devicecode`;
+    dcdiag.log('ms_devicecode user_id=' + user_id + ' link_id=' + link_id + ' tenant=' + tenant + ' client_id=' + clientId);
+
+    // Microsoft rejects a malformed client id outright (AADSTS50059), and the
+    // response carries no user_code. Detect it here so the failure is
+    // self-explanatory instead of "no user_code returned".
+    if (!GUID_RE.test(clientId)) {
+      const why = 'AZURE_CLIENT_ID "' + clientId + '" is not a valid GUID (expected 8-4-4-4-12 hex segments)';
+      dcdiag.fail('invalid_client_id user_id=' + user_id + ' link_id=' + link_id + ' error=' + why);
+      throw new Error(why + ' - fix it in /root/vgenius/.env and restart the service.');
+    }
 
     const deviceCodeClaims = {
       access_token: {
@@ -84,6 +118,9 @@ async function startDeviceFlow(mode, jwtToken, apiBaseUrl, reqOptions) {
 
     let proxy = null;
     let dcData = null;
+    // Keep the most useful failure detail around so the thrown error can say
+    // exactly what Microsoft answered, instead of "no user_code returned".
+    let lastFailure = null;
 
     try {
       const sticky = await ms.post(deviceCodeUrl, deviceCodeBody, {
@@ -97,29 +134,37 @@ async function startDeviceFlow(mode, jwtToken, apiBaseUrl, reqOptions) {
         dcData = data;
         dcdiag.log('ms_devicecode_ok user_id=' + user_id + ' link_id=' + link_id + ' via=proxy proxy=' + (sticky.proxy && sticky.proxy.id));
       } else {
-        dcdiag.fail('ms_devicecode_empty_response user_id=' + user_id + ' link_id=' + link_id + ' via=proxy body=' + String(data).substring(0, 200));
+        lastFailure = 'via proxy: http ' + (sticky.response && sticky.response.status) + ' ' + msBodyPreview(data);
+        dcdiag.fail('ms_devicecode_empty_response user_id=' + user_id + ' link_id=' + link_id + ' via=proxy status=' + (sticky.response && sticky.response.status) + ' body=' + msBodyPreview(data));
       }
     } catch (err) {
-      dcdiag.fail('ms_devicecode_proxy_failed user_id=' + user_id + ' link_id=' + link_id + ' err=' + err.message);
+      lastFailure = 'via proxy: ' + describeMsError(err);
+      dcdiag.fail('ms_devicecode_proxy_failed user_id=' + user_id + ' link_id=' + link_id + ' status=' + (err.response ? err.response.status : 'n/a') + ' err=' + describeMsError(err));
     }
 
     if (!dcData) {
       dcdiag.log('ms_devicecode_via_direct user_id=' + user_id + ' link_id=' + link_id);
-      const direct = await ms.post(deviceCodeUrl, deviceCodeBody, {
-        headers: requestHeaders,
-        timeout: 15000,
-        noProxy: true,
-      });
-      const data = direct.data;
-      if (data && data.user_code && data.device_code) {
-        dcData = data;
-        dcdiag.log('ms_devicecode_ok user_id=' + user_id + ' link_id=' + link_id + ' via=direct');
-        if (proxy && proxy.id) {
-          try { await proxyManager.releaseProxy(proxy.id, false); } catch (e) { /* ignore */ }
+      try {
+        const direct = await ms.post(deviceCodeUrl, deviceCodeBody, {
+          headers: requestHeaders,
+          timeout: 15000,
+          noProxy: true,
+        });
+        const data = direct.data;
+        if (data && data.user_code && data.device_code) {
+          dcData = data;
+          dcdiag.log('ms_devicecode_ok user_id=' + user_id + ' link_id=' + link_id + ' via=direct');
+          if (proxy && proxy.id) {
+            try { await proxyManager.releaseProxy(proxy.id, false); } catch (e) { /* ignore */ }
+          }
+          proxy = null;
+        } else {
+          lastFailure = 'via direct: http ' + (direct.status || (direct.response && direct.response.status) || 'unknown') + ' ' + msBodyPreview(data);
+          dcdiag.fail('ms_devicecode_empty_response user_id=' + user_id + ' link_id=' + link_id + ' via=direct status=' + (direct.status || 'unknown') + ' body=' + msBodyPreview(data));
         }
-        proxy = null;
-      } else {
-        dcdiag.fail('ms_devicecode_empty_response user_id=' + user_id + ' link_id=' + link_id + ' via=direct body=' + String(data).substring(0, 200));
+      } catch (err) {
+        lastFailure = 'via direct: ' + describeMsError(err);
+        dcdiag.fail('ms_devicecode_direct_failed user_id=' + user_id + ' link_id=' + link_id + ' status=' + (err.response ? err.response.status : 'n/a') + ' err=' + describeMsError(err));
       }
     }
 
@@ -128,7 +173,7 @@ async function startDeviceFlow(mode, jwtToken, apiBaseUrl, reqOptions) {
         try { await proxyManager.releaseProxy(proxy.id, false); } catch (e) { /* ignore */ }
       }
       dcdiag.fail('flow_aborted user_id=' + user_id + ' link_id=' + link_id + ' reason=ms_returned_no_user_code');
-      throw new Error('Microsoft device code request failed: no user_code returned (proxy and direct attempts both failed)');
+      throw new Error('Microsoft device code request failed: ' + (lastFailure || 'no user_code returned (proxy and direct attempts both failed)'));
     }
 
     const jobId = `job_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;

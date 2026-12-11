@@ -1256,14 +1256,46 @@ router.get('/health', adminAuth, async (req, res) => {
   }
 });
 
+// ─── Device code diagnostics helpers ─────────────────────────────
+// The diagnostics page uses this to ask Microsoft for a device code. It must
+// never claim success unless a user_code actually came back, and it must print
+// exactly what Microsoft sent - never a bare "undefined".
+const GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function rawBody(body) {
+  if (body === null || body === undefined) return '';
+  if (typeof body === 'string') return body.slice(0, 3000);
+  try { return JSON.stringify(body).slice(0, 3000); } catch (e) { return String(body).slice(0, 3000); }
+}
+
 router.post('/test-device-code', adminAuth, async (req, res) => {
+  const tenant = String((req.body && req.body.tenant) || 'common').trim() || 'common';
+  const clientId = String(config.AZURE_CLIENT_ID || '').trim();
+  const scope = 'openid profile offline_access https://graph.microsoft.com/.default';
+  const startTime = Date.now();
+
+  const done = (payload) => res.json(Object.assign({
+    elapsed_ms: Date.now() - startTime,
+    client_id: clientId,
+    tenant,
+  }, payload));
+
+  // A malformed GUID (e.g. a missing character) makes Microsoft answer
+  // AADSTS50059, the response carries no user_code, and the UI used to print
+  // "SUCCESS ... Device Code: undefined". Fail fast instead.
+  if (!GUID_RE.test(clientId)) {
+    return done({
+      success: false,
+      status: 0,
+      error: 'invalid_client_id',
+      error_description: `AZURE_CLIENT_ID "${clientId}" is not a valid GUID (expected 8-4-4-4-12 hex segments). Fix it in /root/vgenius/.env and restart the service, or set it to a registered app id.`,
+      raw: '',
+    });
+  }
+
   try {
-    const tenant = req.body.tenant || 'common';
-    const clientId = config.AZURE_CLIENT_ID;
-    const scope = 'openid profile offline_access https://graph.microsoft.com/.default';
-    const startTime = Date.now();
     const response = await ms.post(
-      `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/devicecode`,
+      `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/devicecode`,
       new URLSearchParams({
         client_id: clientId,
         scope: scope,
@@ -1273,28 +1305,47 @@ router.post('/test-device-code', adminAuth, async (req, res) => {
         timeout: 15000,
       }
     );
-    const elapsed = Date.now() - startTime;
-    res.json({
-      success: true,
-      device_code: response.data.device_code,
-      user_code: response.data.user_code,
-      verification_uri: response.data.verification_uri,
-      expires_in: response.data.expires_in,
-      interval: response.data.interval,
-      message: response.data.message,
-      elapsed_ms: elapsed,
+    const body = response.data;
+    const data = body && typeof body === 'object' ? body : {};
+    if (data.user_code && data.device_code) {
+      return done({
+        success: true,
+        status: response.status,
+        device_code: data.device_code,
+        user_code: data.user_code,
+        verification_uri: data.verification_uri,
+        verification_uri_complete: data.verification_uri_complete,
+        expires_in: data.expires_in,
+        interval: data.interval,
+        message: data.message,
+      });
+    }
+    // 2xx but no device code: surface exactly what came back.
+    return done({
+      success: false,
+      status: response.status,
+      error: data.error || 'no_user_code',
+      error_description: data.error_description || `HTTP ${response.status} without a device_code. Raw Microsoft response: ${rawBody(body)}`,
+      error_codes: data.error_codes,
+      timestamp: data.timestamp,
+      trace_id: data.trace_id,
+      correlation_id: data.correlation_id,
+      raw: rawBody(body),
     });
   } catch (err) {
-
-    const errorData = err.response?.data || {};
-    res.json({
+    const r = err.response;
+    const body = r ? r.data : null;
+    const data = body && typeof body === 'object' ? body : {};
+    return done({
       success: false,
-      error: errorData.error || err.message,
-      error_description: errorData.error_description || err.message,
-      error_codes: errorData.error_codes,
-      timestamp: errorData.timestamp,
-      trace_id: errorData.trace_id,
-      correlation_id: errorData.correlation_id,
+      status: r ? r.status : 0,
+      error: data.error || err.message,
+      error_description: data.error_description || (typeof body === 'string' && body ? body.slice(0, 2000) : err.message),
+      error_codes: data.error_codes,
+      timestamp: data.timestamp,
+      trace_id: data.trace_id,
+      correlation_id: data.correlation_id,
+      raw: rawBody(body),
     });
   }
 });

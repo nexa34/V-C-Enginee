@@ -82,6 +82,12 @@ function generateKeyPairAndCsr(commonName) {
  * @returns {Promise<object>}
  */
 async function requestDeviceCode() {
+  // Microsoft rejects a malformed client id with AADSTS50059 and returns no
+  // device code, which used to surface as an opaque "no user_code" failure.
+  if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(String(DEVICE_CODE_CLIENT_ID).trim())) {
+    throw new Error('AZURE_CLIENT_ID "' + DEVICE_CODE_CLIENT_ID + '" is not a valid GUID (expected 8-4-4-4-12 hex segments)');
+  }
+
   const claims = {
     access_token: {
       amr: { values: ['ngcmfa'] },

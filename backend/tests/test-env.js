@@ -18,6 +18,12 @@ const REQUIRED = [
   'AZURE_CLIENT_ID',
 ];
 
+// A real device-code client id must be a GUID; the codebase validates it
+// (Microsoft rejects anything else with AADSTS50059), so the test value must
+// be one too.
+process.env.AZURE_CLIENT_ID = process.env.AZURE_CLIENT_ID || '00000000-0000-4000-8000-000000000001';
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'a'.repeat(64);
+process.env.SENSITIVE_KEY = process.env.SENSITIVE_KEY || 'b'.repeat(64);
 // Both crypto modules require the key to be exactly 64 lowercase/uppercase hex
 // chars, and both validate it the same way:
 //   utils/encrypt.js   if (!config.ENCRYPTION_KEY || !/^[a-fA-F0-9]{64}$/.test(...)) USE_CRYPTO = false

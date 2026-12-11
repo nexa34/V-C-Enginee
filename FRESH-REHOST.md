@@ -332,6 +332,16 @@ CF_TURNSTILE_SECRET_KEY=<your-turnstile-secret-key>
 If Azure is purely optional for your current use, still add a client id (e.g. from the same app
 registration) — the app won't start without it in production.
 
+> **`AZURE_CLIENT_ID` must be a full GUID (8-4-4-4-12 hex segments).** A truncated or
+> mistyped value makes Microsoft answer `AADSTS50059` ("No tenant-identifying information
+> found in either the request or implied by any provided credentials") and the device-code
+> flow returns no `user_code`, which looks like "the page loads but no code appears".
+> Quick self-check after deploy: `journalctl -u vgenius -n 50 | grep -i ms_devicecode` should
+> show `ms_devicecode_ok ... via=direct` (or `via=proxy`) — if you see
+> `invalid_client_id`/`empty_response`, fix the value and `systemctl restart vgenius`.
+> The admin → Device Code diagnostics page also reports the exact HTTP status and raw
+> Microsoft response body now, so a bad id is visible without reading logs.
+
 ---
 
 ## 8. NOWPayments — API key + IPN secret
