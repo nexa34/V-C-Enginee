@@ -330,7 +330,12 @@ const adminPath = config.ADMIN_PATH;
 app.use(`/${adminPath}`, (req, res, next) => {
   const path = req.path;
   const isStaticAsset = !path.startsWith('/api/') && /\.(css|js|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot|map|json|html)$/i.test(path);
-  const isLoginPage = path === '/' || path === '/index.html' || path === '/setup.html';
+  // '/setup' must be here as well as '/setup.html': the clean-URL resolver below
+  // 301s 'setup.html' -> '/setup', and this middleware runs first — so without the
+  // clean URL listed, a first-time operator was bounced back to the login page
+  // before admin-panel/setup.html could ever render (no admin exists yet, so no
+  // token is possible).
+  const isLoginPage = path === '/' || path === '/setup' || path === '/index.html' || path === '/setup.html';
   if (isStaticAsset || isLoginPage) return next();
 
   const token = req.headers.authorization?.replace('Bearer ', '') || req.cookies?.vg_admin_session;
