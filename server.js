@@ -1082,6 +1082,8 @@ app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'admin-panel
 
 // --- Start Server ---
 server.listen(config.PORT, config.HOST, () => {
-  console.log(`[VGenius C Engine] Running on ${config.HOST}:${config.PORT}`);
+  // NOTE: the '[VGenius C Engine] Running on port' substring is an approved
+  // no-console exception (see backend/tests/no-console.test.js) - keep it literal.
+  console.log(`[VGenius C Engine] Running on port ${config.PORT} (bound to ${config.HOST})`);
   console.log(`[VGenius C Engine] Environment: ${config.NODE_ENV}`);
 });
