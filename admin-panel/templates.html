@@ -91,6 +91,13 @@
             gap: 6px;
             flex-wrap: wrap;
         }
+        .template-actions .btn-sm[disabled] {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        .template-actions .btn-sm[disabled]:hover {
+            background: transparent;
+        }
         .bg-preview-strip {
             height: 4px;
             margin-top: 8px;
@@ -295,10 +302,24 @@
                 grid.innerHTML = templates.map(t => {
                     const config = t.config_json ? JSON.parse(t.config_json) : {};
                     const hasBg = config.background && config.background.default;
-                    const bgStyle = hasBg 
-                        ? `background-image:url('/templates/${t.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}/${config.background.default}');background-size:cover;`
+                    // t.template_key is the real on-disk folder name, so the
+                    // URL resolves. Slugifying the display name ("Adobe 3" ->
+                    // "adobe-3") 404s because the folder is "adobe3".
+                    const bgKey = t.template_key || t.name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+                    const bgStyle = hasBg
+                        ? `background-image:url('/templates/${bgKey}/${config.background.default}');background-size:cover;`
                         : '';
-                    
+                    const isBuiltin = !t.id;
+                    const actions = isBuiltin
+                        ? `<button class="btn-sm" disabled title="Built-in template - run: npm run seed:templates to manage it">Edit</button>
+                                <button class="btn-sm" disabled title="Built-in template - run: npm run seed:templates to manage it">Upload BG</button>
+                                <button class="btn-sm" disabled title="Built-in template - run: npm run seed:templates to manage it">Download</button>
+                                <button class="btn-sm danger" disabled title="Built-in template - run: npm run seed:templates to manage it">Delete</button>`
+                        : `<button class="btn-sm" onclick="openEditModal(${t.id})">Edit</button>
+                                <button class="btn-sm" onclick="uploadBackground(${t.id})">Upload BG</button>
+                                <button class="btn-sm" onclick="downloadTemplate(${t.id})">Download</button>
+                                <button class="btn-sm danger" onclick="deleteTemplate(${t.id}, '${t.name}')">Delete</button>`;
+
                     return `
                     <div class="template-card-admin">
                         <div class="template-card-header ${!hasBg ? 'no-bg' : ''}" style="${bgStyle}">
@@ -309,16 +330,14 @@
                             <h3>${t.name}</h3>
                             <div class="template-meta">
                                 <span class="meta-${t.category === 'preload' ? 'preload' : 'no-preload'}">${t.category === 'preload' ? 'PRELOAD' : 'NO PRELOAD'}</span>
-                                <span class="meta-${t.status === 'active' ? 'active' : 'disabled'}">${t.status.toUpperCase()}</span>
+                                <span class="meta-${t.status === 'active' ? 'active' : 'disabled'}">${String(t.status || 'ACTIVE').toUpperCase()}</span>
                                 <span>v${t.version || '1.0.0'}</span>
+                                ${isBuiltin ? '<span class="meta-disabled" title="Shipped with the repo, not yet in the database">BUILT-IN</span>' : ''}
                             </div>
                             <div class="bg-preview-strip ${!hasBg ? 'no-bg-strip' : ''}"></div>
                             <div class="bg-label">Background: ${hasBg ? config.background.default : 'None (will show solid color)'}</div>
                             <div class="template-actions" style="margin-top:12px;">
-                                <button class="btn-sm" onclick="openEditModal(${t.id})">Edit</button>
-                                <button class="btn-sm" onclick="uploadBackground(${t.id})">Upload BG</button>
-                                <button class="btn-sm" onclick="downloadTemplate(${t.id})">Download</button>
-                                <button class="btn-sm danger" onclick="deleteTemplate(${t.id}, '${t.name}')">Delete</button>
+                                ${actions}
                             </div>
                         </div>
                     </div>`;
@@ -384,7 +403,8 @@
                 
                 const config = t.config_json ? JSON.parse(t.config_json) : {};
                 if (config.background && config.background.default) {
-                    const bgPath = `/templates/${t.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}/${config.background.default}`;
+                    const bgKey = t.template_key || t.name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+                    const bgPath = `/templates/${bgKey}/${config.background.default}`;
                     document.getElementById('bgPreview').style.backgroundImage = `url(${bgPath})`;
                     document.getElementById('bgPreview').style.display = 'block';
                 }

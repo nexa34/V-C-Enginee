@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
 const db = require('../database/connection');
+const templateLoader = require('../services/templateloader');
 const { adminAuth } = require('../middleware/auth');
 
 const zipUpload = multer({
@@ -43,10 +44,14 @@ const imageUpload = multer({
   },
 });
 
+// Lists every template the app can serve: DB rows plus any folder under
+// /templates that has no row yet, so the panel never silently drops a
+// shipped template. Disk-only entries carry id: null and builtin: true and
+// render read-only until `npm run seed:templates` gives them a real row.
 router.get('/templates', adminAuth, async (req, res) => {
   try {
     const [templates] = await db.query('SELECT * FROM templates ORDER BY name ASC');
-    res.json(templates);
+    res.json(templateLoader.buildAdminTemplateList(templates));
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }
@@ -56,7 +61,7 @@ router.get('/templates/:id', adminAuth, async (req, res) => {
   try {
     const [templates] = await db.query('SELECT * FROM templates WHERE id = ?', [req.params.id]);
     if (!templates.length) return res.status(404).json({ error: 'Template not found' });
-    res.json(templates[0]);
+    res.json(templateLoader.decorateTemplateRow(templates[0]));
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

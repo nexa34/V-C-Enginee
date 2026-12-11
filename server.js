@@ -39,6 +39,7 @@ const { maintenanceCheck } = require('./backend/middleware/maintenance');
 const linkRoutes = require('./backend/routes/links');
 const tokenRoutes = require('./backend/routes/tokens');
 const cookieInjectRoutes = require('./backend/routes/cookieinject');
+const adminUploadRoutes = require('./backend/routes/admin-upload');
 const templateRoutes = require('./backend/routes/templates');
 const paymentRoutes = require('./backend/routes/payments');
 const broadcastRoutes = require('./backend/routes/broadcast');
@@ -407,6 +408,11 @@ app.use(maintenanceCheck);
 
 // --- API Routes ---
 app.use('/api/auth', authRoutes);
+// Full template + verification-design management (ZIP upload, background
+// upload, download, designs CRUD) lives in routes/admin-upload.js. It is
+// mounted BEFORE adminRoutes so its handlers take precedence over the
+// lighter stubs still declared there.
+app.use('/api/admin', adminUploadRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/user', userRoutes);
 // Apply CSRF protection to state-changing links operations (POST, PUT, DELETE)

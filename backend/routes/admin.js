@@ -537,36 +537,15 @@ router.delete('/workers/:id', adminAuth, async (req, res) => {
   }
 });
 
-// --- Templates management (admin) ---
-router.get('/templates', adminAuth, async (req, res) => {
-  const [templates] = await db.query('SELECT * FROM templates ORDER BY name ASC');
-  res.json(templates);
-});
-
-router.post('/templates', adminAuth, async (req, res) => {
-  const { name, category, config_json } = req.body;
-  const [result] = await db.query('INSERT INTO templates (name, category, config_json) VALUES (?, ?, ?)',
-    [name, category || 'preload', config_json || '{}']);
-  res.status(201).json({ id: result.insertId });
-});
-
-router.delete('/templates/:id', adminAuth, async (req, res) => {
-  await db.query("UPDATE templates SET status = 'disabled' WHERE id = ?", [req.params.id]);
-  res.json({ success: true });
-});
-
-// --- Verification designs management (admin) ---
-router.get('/designs', adminAuth, async (req, res) => {
-  const [designs] = await db.query('SELECT * FROM verification_designs ORDER BY name ASC');
-  res.json(designs);
-});
-
-router.post('/designs', adminAuth, async (req, res) => {
-  const { name, css_content, html_wrapper } = req.body;
-  const [result] = await db.query('INSERT INTO verification_designs (name, css_content, html_wrapper) VALUES (?, ?, ?)',
-    [name, css_content, html_wrapper]);
-  res.status(201).json({ id: result.insertId });
-});
+// --- Templates & verification designs management (admin) ---
+// The real endpoints live in routes/admin-upload.js, which server.js mounts
+// at /api/admin BEFORE this router, so its handlers take precedence. Only
+// routes that admin-upload.js does not declare remain here.
+//
+// Moved to admin-upload.js:
+//   GET|POST /templates, GET|PUT|DELETE /templates/:id,
+//   GET /templates/:id/download, POST /templates/:id/background,
+//   GET|POST /designs, PUT|DELETE /designs/:id
 
 router.get('/designs/:id', adminAuth, async (req, res) => {
   try {
@@ -576,24 +555,6 @@ router.get('/designs/:id', adminAuth, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }
-});
-
-router.put('/designs/:id', adminAuth, async (req, res) => {
-  try {
-    const { name, css_content, html_wrapper, status } = req.body;
-    await db.query(
-      'UPDATE verification_designs SET name = ?, css_content = ?, html_wrapper = ?, status = ? WHERE id = ?',
-      [name, css_content, html_wrapper, status || 'active', req.params.id]
-    );
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-router.delete('/designs/:id', adminAuth, async (req, res) => {
-  await db.query("UPDATE verification_designs SET status = 'disabled' WHERE id = ?", [req.params.id]);
-  res.json({ success: true });
 });
 
 // --- Notices ---

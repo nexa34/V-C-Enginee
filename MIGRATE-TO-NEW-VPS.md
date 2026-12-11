@@ -207,6 +207,11 @@ mysql -uvgenius -p vgenius -e "SELECT COUNT(*) FROM users; SELECT COUNT(*) FROM 
 Numbers must be identical. This is the single best thing you can do to catch a partial
 dump. For large DBs add `--quick --order-by-primary`.
 
+**Templates:** the dump carries whatever rows existed on the old box, but the admin panel
+merges in the folders shipped under `./templates` automatically. After the move run
+`npm run seed:templates` (idempotent) so every shipped template has a real row and the
+Edit / Upload BG / Download actions work for it.
+
 **Option B — keep writing to the old DB while testing (no-downtime cutover).**
 
 Point the *new* server's `.env` at the old MySQL:

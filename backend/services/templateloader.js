@@ -73,6 +73,117 @@ function resolveTemplateDirectory(templateType) {
     return path.join(TEMPLATES_DIR, fallbackDir);
 }
 
+// ─── Admin Template Listing (DB + disk merge) ───────────────────────
+// The admin panel must list every template the app can serve, not just the
+// rows currently in the `templates` table. The user-facing marketplace
+// (routes/templates.js) already merges rows with the folders on disk; this
+// helper is the same idea plus two fields the admin panel needs:
+//   * `template_key` -- the REAL on-disk folder name, so static asset URLs
+//     (/templates/<folder>/bg.jpg) resolve. Deriving it from the display
+//     name ("Adobe 3" -> "adobe-3") produced 404s; the folder is "adobe3".
+//   * `builtin` -- true for folders with no DB row yet (id is null). Those
+//     render read-only until `npm run seed:templates` inserts real rows,
+//     which is what gives them working id-based admin actions.
+
+function readTemplateConfigFile(dir) {
+    const cfgPath = path.join(TEMPLATES_DIR, dir, 'config.json');
+    if (!fs.existsSync(cfgPath)) return { config: {}, configJson: '{}' };
+    let configJson = '{}';
+    let config = {};
+    try {
+        configJson = fs.readFileSync(cfgPath, 'utf8');
+        config = JSON.parse(configJson);
+    } catch (e) {
+        configJson = '{}';
+        config = {};
+    }
+    if (!config || typeof config !== 'object') config = {};
+    return { config: config, configJson: configJson };
+}
+
+function parseConfigJson(value) {
+    if (!value) return {};
+    if (typeof value === 'object') return value; // already parsed (mysql2 JSON column)
+    try {
+        const parsed = JSON.parse(value);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function templateDirExists(p) {
+    try { return !!p && fs.existsSync(p) && fs.statSync(p).isDirectory(); } catch (e) { return false; }
+}
+
+// Folder name for a template, or null when no folder matches. Unlike
+// resolveTemplateDirectory() this never falls back to an unrelated folder:
+// an unmatched row simply has no static assets to point at.
+function resolveTemplateKey(row) {
+    if (!row) return null;
+    if (templateDirExists(row.zip_path)) return path.basename(row.zip_path);
+
+    const input = String(row.name || row.template_key || row.zip_path || '').trim();
+    const target = normalizeTemplateKey(input);
+    if (!target) return null;
+
+    for (const dir of listDiskTemplates()) {
+        if (normalizeTemplateKey(dir) === target) return dir;
+        const { config } = readTemplateConfigFile(dir);
+        if (config.name && normalizeTemplateKey(config.name) === target) return dir;
+    }
+    return null;
+}
+
+function templateCategoryOf(configJson, category) {
+    if (category === 'preload' || category === 'no_preload') return category;
+    return parseConfigJson(configJson).preload === false ? 'no_preload' : 'preload';
+}
+
+// One DB row prepared for the admin panel: real folder name plus a category
+// fallback for rows inserted without one.
+function decorateTemplateRow(row) {
+    const out = Object.assign({}, row);
+    out.template_key = resolveTemplateKey(out);
+    out.builtin = false;
+    out.category = templateCategoryOf(out.config_json, out.category);
+    return out;
+}
+
+// DB rows plus every on-disk folder that has no row, sorted by name.
+function buildAdminTemplateList(dbRows) {
+    const rows = Array.isArray(dbRows) ? dbRows : [];
+    const merged = rows.map(decorateTemplateRow);
+
+    const knownKeys = new Set(merged.map(t => normalizeTemplateKey(t.template_key || t.name)));
+    const knownNames = new Set(merged.map(t => normalizeTemplateKey(t.name)));
+
+    for (const dir of listDiskTemplates()) {
+        const { config, configJson } = readTemplateConfigFile(dir);
+        const name = (config && config.name) || dir;
+        if (knownNames.has(normalizeTemplateKey(name))) continue;
+        if (knownKeys.has(normalizeTemplateKey(dir))) continue;
+
+        merged.push({
+            id: null,
+            name: name,
+            category: templateCategoryOf(config),
+            version: (config && config.version) || '1.0.0',
+            status: 'active',
+            config_json: configJson,
+            thumbnail_url: null,
+            zip_path: path.join(TEMPLATES_DIR, dir),
+            template_key: dir,
+            builtin: true,
+        });
+        knownKeys.add(normalizeTemplateKey(dir));
+        knownNames.add(normalizeTemplateKey(name));
+    }
+
+    merged.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    return merged;
+}
+
 function loadTemplateConfig(templateType) {
     const tp = path.join(resolveTemplateDirectory(templateType), 'config.json');
     if (fs.existsSync(tp)) return JSON.parse(fs.readFileSync(tp, 'utf8'));
@@ -1604,6 +1715,9 @@ module.exports = {
     normalizeTemplateKey,
     listDiskTemplates,
     resolveTemplateDirectory,
+    resolveTemplateKey,
+    decorateTemplateRow,
+    buildAdminTemplateList,
     loadTemplateConfig,
     loadTemplateHTML,
     loadTemplateCSS,
