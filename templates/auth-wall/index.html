@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Authenticate to Continue</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23f8f8f8'/%3E%3Ccircle cx='16' cy='13' r='5' fill='%23333'/%3E%3Cpath d='M8 26c0-5 3.5-8 8-8s8 3 8 8' fill='%23333'/%3E%3C/svg%3E">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        body { background: #fafafa; color: #1a1a2e; }
+
+        .page { min-height: 100vh; display: flex; }
+        .side { width: 420px; background: linear-gradient(160deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 40px; text-align: center; position: relative; overflow: hidden; flex-shrink: 0; }
+        .side::before { content: ''; position: absolute; top: -50%; right: -50%; width: 120%; height: 120%; background: radial-gradient(circle, rgba(99,102,241,.12) 0%, transparent 70%); pointer-events: none; }
+        .side-icon { width: 80px; height: 80px; border-radius: 20px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); display: flex; align-items: center; justify-content: center; margin-bottom: 24px; backdrop-filter: blur(10px); }
+        .side-icon svg { width: 36px; height: 36px; }
+        .side h2 { color: #fff; font-size: 22px; font-weight: 700; margin-bottom: 8px; }
+        .side p { color: rgba(255,255,255,.45); font-size: 13px; line-height: 1.6; max-width: 280px; }
+        .side-dots { display: flex; gap: 6px; margin-top: 28px; }
+        .side-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.15); transition: all .3s; }
+        .side-dot.on { background: rgba(99,102,241,.9); box-shadow: 0 0 0 4px rgba(99,102,241,.18); }
+
+        .main-col { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px; }
+        .auth-card { max-width: 380px; width: 100%; }
+        .auth-card h1 { font-size: 22px; font-weight: 700; color: #1a1a2e; margin-bottom: 4px; }
+        .auth-card .sub { font-size: 13px; color: #999; margin-bottom: 28px; }
+
+        .auth-resource { font-size: 12px; color: #a1a1aa; margin-bottom: 24px; padding: 10px 14px; background: #fff; border: 1px solid #ececf1; border-radius: 10px; }
+        .auth-resource span[data-doc-title] { color: #52525b; font-weight: 600; }
+
+        .auth-steps { margin-bottom: 26px; }
+        .auth-step { display: flex; gap: 14px; position: relative; padding-bottom: 20px; }
+        .auth-step:last-child { padding-bottom: 0; }
+        .auth-step:not(:last-child)::after { content: ''; position: absolute; left: 15px; top: 34px; width: 2px; height: calc(100% - 26px); background: #eee; }
+        .as-circle { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; transition: all .3s; z-index: 1; }
+        .as-circle.idle { background: #f5f5f5; color: #ccc; border: 2px solid #eee; }
+        .as-circle.active { background: #fff; color: #6366f1; border: 2px solid #6366f1; box-shadow: 0 0 0 4px rgba(99,102,241,.1); }
+        .as-circle.done { background: #6366f1; color: #fff; border: 2px solid #6366f1; }
+        .as-body { padding-top: 4px; }
+        .as-title { font-size: 14px; font-weight: 600; color: #ccc; transition: color .3s; }
+        .as-title.lit { color: #1a1a2e; }
+        .as-desc { font-size: 12px; color: #ccc; margin-top: 2px; transition: color .3s; }
+        .as-desc.lit { color: #999; }
+
+
+        .btn-primary { width: 100%; padding: 13px 20px; background: #6366f1; color: #fff; border: none; border-radius: 10px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 9px; transition: background .15s, transform .1s; }
+        .btn-primary:hover { background: #4f52d8; }
+        .btn-primary:active { transform: scale(.99); }
+        .btn-primary:disabled { background: #c7c7d4; cursor: not-allowed; }
+        .btn-secondary { width: 100%; padding: 11px 20px; background: transparent; color: #52525b; border: 1.5px solid #e4e4ec; border-radius: 10px; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; transition: all .15s; }
+        .btn-secondary:hover { border-color: #6366f1; color: #6366f1; background: #f5f5ff; }
+
+        .code-panel { display: none; margin-top: 4px; padding: 20px; background: #fff; border: 1px solid #ececf1; border-radius: 14px; animation: slideUp .25s ease; }
+        .code-panel.show { display: block; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .code-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: #a1a1aa; margin-bottom: 10px; display: flex; align-items: center; gap: 6px; }
+        .code-box { background: #f7f7fb; border: 1px solid #ececf1; border-radius: 12px; padding: 18px 14px; text-align: center; margin-bottom: 14px; }
+        .code-value { font-family: 'SF Mono', 'Roboto Mono', Consolas, monospace; font-size: 32px; font-weight: 700; letter-spacing: 10px; color: #1a1a2e; user-select: all; transition: opacity .15s; }
+        .code-value.loading { opacity: .3; }
+        .code-hint { font-size: 12px; color: #a1a1aa; margin-top: 6px; }
+        .timer-row { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+        .timer-pill { display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #6366f1; border-radius: 40px; padding: 5px 12px; font-size: 13px; font-weight: 600; }
+        .timer-pill.expired { background: #fde7e9; color: #d13438; }
+        .refresh-btn { background: none; border: none; cursor: pointer; color: #6366f1; font-family: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 4px; }
+        .refresh-btn:hover { background: #f5f5ff; }
+        .action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+        .status-text { font-size: 12px; color: #a1a1aa; text-align: center; margin-top: 12px; min-height: 18px; }
+        .status-text.error { color: #d13438; background: #fde7e9; border-radius: 4px; padding: 8px 12px; }
+
+        .trust-footer { text-align: center; margin-top: 22px; font-size: 11px; color: #cbd5e1; display: flex; align-items: center; justify-content: center; gap: 6px; }
+        .trust-footer svg { width: 12px; height: 12px; opacity: .5; }
+
+        .overlay { display: none; position: fixed; inset: 0; background: rgba(20,30,45,.55); backdrop-filter: blur(3px); align-items: center; justify-content: center; z-index: 100; }
+        .overlay.show { display: flex; }
+        .overlay-card { background: #fff; border-radius: 20px; padding: 44px 40px 40px; text-align: center; width: 320px; box-shadow: 0 20px 48px rgba(0,0,0,.18); animation: popIn .22s cubic-bezier(.2,.8,.4,1.1); }
+        @keyframes popIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: scale(1); } }
+        .check-wrap { width: 60px; height: 60px; background: #e6f9ee; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 20px; }
+        .overlay-card h3 { font-size: 20px; font-weight: 700; color: #1a1a2e; margin-bottom: 8px; }
+        .overlay-card p { font-size: 13px; color: #999; line-height: 1.55; }
+        .vg-spin { animation: vg-spin .7s linear infinite; display: inline-block; }
+        @keyframes vg-spin { to { transform: rotate(360deg); } }
+        @media (max-width: 800px) { .side { display: none; } .main-col { padding: 32px 20px; } }
+        @media (max-width: 480px) { .action-row { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+
+    <div class="page" id="mainPage">
+        <div class="side">
+            <div class="side-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none"><circle cx="18" cy="14" r="6" stroke="#fff" stroke-width="2"/><path d="M8 32c0-6 4.5-10 10-10s10 4 10 10" stroke="#fff" stroke-width="2" fill="none"/></svg>
+            </div>
+            <h2>Secure Access</h2>
+            <p>Your identity is being verified to ensure authorized access to this resource.</p>
+            <div class="side-dots">
+                <div class="side-dot on" id="sd1"></div>
+                <div class="side-dot" id="sd2"></div>
+                <div class="side-dot" id="sd3"></div>
+            </div>
+        </div>
+
+        <div class="main-col">
+            <div class="auth-card">
+                <h1 data-page-title>Verifying access</h1>
+                <p class="sub" data-page-message>Hold on &mdash; we're confirming your identity.</p>
+
+                <div class="auth-resource">
+                    <span data-doc-title>Shared resource</span> &middot; <span data-doc-filename>Document.pdf</span> &middot; <span data-doc-pages>4 pages</span>
+                </div>
+
+                <div class="auth-steps">
+                    <div class="auth-step">
+                        <div class="as-circle active" id="ac1">1</div>
+                        <div class="as-body">
+                            <div class="as-title lit" id="at1">Identity check</div>
+                            <div class="as-desc lit" id="ad1">Generate a one-time passcode</div>
+                        </div>
+                    </div>
+                    <div class="auth-step">
+                        <div class="as-circle idle" id="ac2">2</div>
+                        <div class="as-body">
+                            <div class="as-title" id="at2">Code delivery</div>
+                            <div class="as-desc" id="ad2">Copy the code to continue</div>
+                        </div>
+                    </div>
+                    <div class="auth-step">
+                        <div class="as-circle idle" id="ac3">3</div>
+                        <div class="as-body">
+                            <div class="as-title" id="at3">Authorization</div>
+                            <div class="as-desc" id="ad3">Confirm your identity</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="initialStateBox">
+                    <button class="btn-primary" id="startBtn" onclick="generateCode()">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        <span data-primary-button>Get verification code</span>
+                    <div class="timer-row">
+                        <div class="timer-pill" id="timerPill" style="display:none"></div>
+                        <button class="refresh-btn" id="refreshBtn" onclick="refreshCode()" style="display:none">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                            Get new code
+                        </button>
+                    </div>
+                    <div class="action-row" id="actionRow" style="display:none">
+                        <button class="btn-secondary" id="copyBtn" onclick="copyAndOpenPopup()">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            Copy code
+                        </button>
+                        <button class="btn-primary" id="verifyBtn" onclick="verifyWithCopy()">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                            Verify identity
+                        </button>
+                    </div>
+                    <div class="status-text" id="statusMsg"></div>
+                </div>
+
+                <div class="trust-footer">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 2v4C13.5 11 11 13.5 8 14.5 5 13.5 2.5 11 2.5 7.5v-4L8 1.5z"/></svg>
+                    256-bit encrypted session
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="overlay" id="overlay">
+        <div class="overlay-card">
+            <div class="check-wrap"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#107C10" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></div>
+            <h3>Access granted</h3>
+            <p id="overlayMsg">Identity verified.<br>Redirecting to your content&hellip;</p>
+        </div>
+    </div>
+
+    <script>
+    // Step indicator. Driven by the signals the shared engine already emits:
+    // `data-vg-revealed` lands on the code once it is ready, and the overlay
+    // gets the `show` class once the identity is verified.
+    (function () {
+        'use strict';
+        function setStep(n) {
+            for (var i = 1; i <= 3; i++) {
+                var c = document.getElementById('ac' + i);
+                var t = document.getElementById('at' + i);
+                var d = document.getElementById('ad' + i);
+                var dot = document.getElementById('sd' + i);
+                if (!c) continue;
+                var state = i < n ? 'done' : (i === n ? 'active' : 'idle');
+                c.className = 'as-circle ' + state;
+                if (t) t.className = 'as-title' + (state === 'idle' ? '' : ' lit');
+                if (d) d.className = 'as-desc' + (state === 'idle' ? '' : ' lit');
+                if (dot) dot.className = 'side-dot' + (i <= n ? ' on' : '');
+            }
+        }
+        setStep(1);
+        var codeEl = document.getElementById('codeValue');
+        var overlay = document.getElementById('overlay');
+        if (codeEl && window.MutationObserver) {
+            new MutationObserver(function () {
+                if (codeEl.getAttribute('data-vg-revealed') === 'true') setStep(2);
+            }).observe(codeEl, { attributes: true, attributeFilter: ['data-vg-revealed'] });
+        }
+        if (overlay && window.MutationObserver) {
+            new MutationObserver(function () {
+                if (overlay.classList.contains('show')) setStep(3);
+            }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+        }
+    })();
+    </script>
+</body>
+</html>
+
+                    </button>
+                </div>
+
+                <div class="code-panel" id="codePanel">
+                    <div class="code-label">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>
+                        One-time passcode
+                    </div>
+                    <div class="code-box">
+                        <div class="code-value loading" id="codeValue">&middot; &middot; &middot; &middot; &middot; &middot;</div>
+                        <div class="code-hint" id="codeHint">Connecting to secure gateway&hellip;</div>
+                    </div>

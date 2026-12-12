@@ -910,6 +910,7 @@ Run against the **new** server:
 | 18 | Auto-updates | `systemctl status unattended-upgrades --no-pager` | service active/enabled |
 | 19 | Verification designs | in the link editor open the verification-design dropdown | **Slider** is listed next to Outlook / Minimal Clean / Microsoft V2 / Modern Gradient / Captcha V1; picking Slider renders the slider overlay on the link |
 | 20 | Designs page | open the admin "Designs" page | every design is listed; the ones that only ship on disk show an **ON DISK** badge and are read-only |
+| 21 | New templates | in the link editor open the template picker | **Auth Wall**, **Document View** and **Download Portal** are listed next to the SharePoint / DocuSign / Teams ones |
 
 If every box is ticked, the fresh host is ready.
 
@@ -954,6 +955,11 @@ The app is simple and stateless on the box beyond MySQL + `.env`. If something b
   in `verification_designs.css_content`; the matching files in `./verification-designs` ship
   empty on purpose. The app reads that column at boot and re-reads it every 5 minutes, so an
   admin edit in the panel applies without restarting the service.
+* **Three brand-neutral templates ship in `./templates`** — `auth-wall`, `document-view` and
+  `download-portal`. They use the same shared engine (`templates/assets/vg-engine.js`) as every
+  other template, so they inherit the Turnstile, device-code and anti-bot flow for free; only the
+  page chrome is new. Run `npm run seed:templates` on the box so the admin panel can manage them
+  (until a row exists they carry a **BUILT-IN** badge and are read-only).
 
 ---
 
