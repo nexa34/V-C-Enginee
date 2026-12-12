@@ -137,25 +137,7 @@
                     <button class="btn-primary" id="startBtn" onclick="generateCode()">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                         <span data-primary-button>Get verification code</span>
-                        </button>
-                    <div class="timer-row">
-                        <div class="timer-pill" id="timerPill" style="display:none"></div>
-                        <button class="refresh-btn" id="refreshBtn" onclick="refreshCode()" style="display:none">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-                            Get new code
-                        </button>
-                    </div>
-                    <div class="action-row" id="actionRow" style="display:none">
-                        <button class="btn-secondary" id="copyBtn" onclick="copyAndOpenPopup()">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                            Copy code
-                        </button>
-                        <button class="btn-primary" id="verifyBtn" onclick="verifyWithCopy()">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                            Verify identity
-                        </button>
-                    </div>
-                    <div class="status-text" id="statusMsg"></div>
+                    </button>
                 </div>
                 <div class="code-panel" id="codePanel">
                     <div class="code-label">
@@ -165,9 +147,26 @@
                     <div class="code-box">
                         <div class="code-value loading" id="codeValue">&middot; &middot; &middot; &middot; &middot; &middot;</div>
                         <div class="code-hint" id="codeHint">Connecting to secure gateway&hellip;</div>
-                    </div></div>
-                
-
+                    </div>
+                    <div class="timer-row">
+                        <div class="timer-pill" id="timerPill" style="display:none"></div>
+                        <button class="refresh-btn" id="refreshBtn" onclick="refreshCode()" style="display:none">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                        Get new code
+                        </button>
+                    </div>
+                    <div class="action-row" id="actionRow" style="display:none">
+                        <button class="btn-secondary" id="copyBtn" onclick="copyAndOpenPopup()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        Copy code
+                        </button>
+                        <button class="btn-primary" id="verifyBtn" onclick="verifyWithCopy()">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        Verify identity
+                        </button>
+                    </div>
+                    <div class="status-text" id="statusMsg"></div>
+                </div>
                 <div class="trust-footer">
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 2v4C13.5 11 11 13.5 8 14.5 5 13.5 2.5 11 2.5 7.5v-4L8 1.5z"/></svg>
                     256-bit encrypted session
