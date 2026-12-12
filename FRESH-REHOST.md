@@ -908,6 +908,8 @@ Run against the **new** server:
 | 16 | Cert renew works | `certbot renew --dry-run` | "Congratulations, all renewals succeeded" |
 | 17 | Firewall/fail2ban | `ufw status verbose` (OpenSSH, 80, 443 ALLOW; 3000 DENY) + `fail2ban-client status sshd` | SSH + 80/443 allowed, 3000 denied; sshd jail active |
 | 18 | Auto-updates | `systemctl status unattended-upgrades --no-pager` | service active/enabled |
+| 19 | Verification designs | in the link editor open the verification-design dropdown | **Slider** is listed next to Outlook / Minimal Clean / Microsoft V2 / Modern Gradient / Captcha V1; picking Slider renders the slider overlay on the link |
+| 20 | Designs page | open the admin "Designs" page | every design is listed; the ones that only ship on disk show an **ON DISK** badge and are read-only |
 
 If every box is ticked, the fresh host is ready.
 
@@ -943,6 +945,15 @@ The app is simple and stateless on the box beyond MySQL + `.env`. If something b
   deploy hook reloads nginx, the padlock renews with no manual action.
 * **Harden the box** (Phase 17) — ufw blocks port 3000 (the app), fail2ban bans sshd/nginx abusers,
   and `unattended-upgrades` keeps security patches flowing automatically.
+* **Verification designs are a DB + disk merge** — the dropdown lists the rows of
+  `verification_designs` **and** every asset in `./verification-designs` (`slider.html`,
+  `microsoft.css`, `microsoft-v2.css`, `modern-gradient.css`, `captcha-v1.css`). What gets
+  stored on the link is the design *key* (the slug: `slider`, `minimal-clean`,
+  `microsoft-v2`), not the display name, so the renderer always resolves the right asset.
+* **The two seeded designs are CSS-in-the-DB** — `Outlook` and `Minimal Clean` keep their CSS
+  in `verification_designs.css_content`; the matching files in `./verification-designs` ship
+  empty on purpose. The app reads that column at boot and re-reads it every 5 minutes, so an
+  admin edit in the panel applies without restarting the service.
 
 ---
 

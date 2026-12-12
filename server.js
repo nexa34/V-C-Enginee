@@ -1083,6 +1083,14 @@ runMigrations().catch(err => {});
 require('./backend/services/sensitive-migrate').runSensitiveMigrations()
   .catch(err => {});
 
+// Verification-design CSS: the designs seeded in schema.sql (Outlook, Minimal
+// Clean) ship as 0-byte placeholder files and keep their real CSS in the
+// verification_designs table. Warm that cache at boot and refresh it every few
+// minutes so admin edits apply without restarting the service.
+try {
+  require('./backend/services/templateloader').startDesignCacheRefresh();
+} catch (e) { /* design cache is optional - disk assets still render */ }
+
 // Serve a harmless static page for unknown routes / scanners
 app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'admin-panel', '404.html')));
 

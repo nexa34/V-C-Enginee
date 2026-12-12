@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database/connection');
 const { userAuth } = require('../middleware/auth');
-const { loadTemplateHTML, loadTemplateCSS, loadTemplateJS, loadVerificationDesignCSS, loadTemplateConfig } = require('../services/templateloader');
+const { loadTemplateHTML, loadTemplateCSS, loadTemplateJS, loadVerificationDesignCSS, loadTemplateConfig, insertBeforeHeadClose } = require('../services/templateloader');
 
 // Helper: Get default value for a field from template config
 function getConfigDefault(templateConfig, key, fallback) {
@@ -18,7 +18,8 @@ router.get('/template/:slug', userAuth, async (req, res) => {
     const html = loadTemplateHTML(slug);
     let css = loadTemplateCSS(slug);
     // Use default design (outlook) or first available
-    css += '\n' + loadVerificationDesignCSS('outlook');
+    const designCss = loadVerificationDesignCSS('outlook');
+    css += '\n' + designCss;
     const script = loadTemplateJS(slug);
     const config = loadTemplateConfig(slug);
 
@@ -44,6 +45,13 @@ router.get('/template/:slug', userAuth, async (req, res) => {
     } else {
       output = output.replace(/\{\{#NO_PRELOAD\}\}/g, '').replace(/\{\{\/NO_PRELOAD\}\}/g, '');
       output = output.replace(/\{\{#PRELOAD\}\}[\s\S]*?\{\{\/PRELOAD\}\}/g, '');
+    }
+
+    // Templates without a {{CSS}} placeholder still need the verification
+    // design CSS, otherwise the design is dropped and every preview looks the
+    // same (see renderPageHtml for the same handling).
+    if (!html.includes('{{CSS}}') && designCss && designCss.trim()) {
+        output = insertBeforeHeadClose(output, '<style>' + designCss + '</style>') || output;
     }
 
     res.setHeader('Content-Type', 'text/html');

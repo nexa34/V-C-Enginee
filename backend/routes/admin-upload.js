@@ -283,7 +283,9 @@ router.post('/templates/:id/background', adminAuth, imageUpload.single('backgrou
 router.get('/designs', adminAuth, async (req, res) => {
   try {
     const [designs] = await db.query('SELECT * FROM verification_designs ORDER BY name ASC');
-    res.json(designs);
+    // DB rows + the design assets on disk (see buildDesignList). Disk-only
+    // entries carry id: null / builtin: true and are rendered read-only.
+    res.json(templateLoader.buildDesignList(designs));
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

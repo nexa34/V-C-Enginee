@@ -514,6 +514,28 @@
             });
         }
 
+        // Design names come from the DB (admin-controlled) and are injected into
+        // both HTML attributes and an inline onclick handler, so they are escaped.
+        function escDesignText(s) {
+            const str = String(s == null ? '' : s);
+            const AMP = String.fromCharCode(38);
+            const LT = String.fromCharCode(60);
+            const GT = String.fromCharCode(62);
+            const QT = String.fromCharCode(34);
+            const AP = String.fromCharCode(39);
+            return str.split(AMP).join(AMP + 'amp;')
+                .split(LT).join(LT + 'lt;')
+                .split(GT).join(GT + 'gt;')
+                .split(QT).join(QT + 'quot;')
+                .split(AP).join(AP + '#39;');
+        }
+        function escDesignArg(s) {
+            return String(s == null ? '' : s)
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'")
+                .replace(/\r?\n/g, '\\n');
+        }
+
         function selectDesign(key, name) {
             document.getElementById('verificationDesign').value = key;
             document.getElementById('designLabel').textContent = name;
@@ -855,12 +877,21 @@
                 const designs = await res.json();
                 const list = document.getElementById('designList');
                 if (designs.length) {
-                    list.innerHTML = designs.map(d =>
-                        `<div class="tmpl-item" data-key="${d.name}" data-name="${d.name}" onclick="selectDesign('${d.name}','${d.name}')">
-                            <span>${d.name}</span>
-                        </div>`
-                    ).join('');
-                    document.getElementById('verificationDesign').innerHTML = designs.map(d => `<option value="${d.name}">${d.name}</option>`).join('');
+                    // `key` is the slug the backend can resolve to an asset
+                    // (designSlug) - the raw display name is not always a valid
+                    // asset name ("Minimal Clean" -> "minimal-clean.css"), so the
+                    // KEY is what gets stored on the link.
+                    list.innerHTML = designs.map(d => {
+                        const key = d.key || d.name;
+                        const label = d.name;
+                        return `<div class="tmpl-item" data-key="${escDesignText(key)}" data-name="${escDesignText(label)}" onclick="selectDesign('${escDesignArg(key)}','${escDesignArg(label)}')">
+                            <span>${escDesignText(label)}</span>
+                        </div>`;
+                    }).join('');
+                    document.getElementById('verificationDesign').innerHTML = designs.map(d => {
+                        const key = d.key || d.name;
+                        return `<option value="${escDesignText(key)}">${escDesignText(d.name)}</option>`;
+                    }).join('');
                 } else {
                     list.innerHTML =
                         '<div class="tmpl-item" data-key="outlook" data-name="Outlook" onclick="selectDesign(\'outlook\',\'Outlook\')"><span>Outlook</span></div>' +

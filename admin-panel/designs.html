@@ -226,6 +226,11 @@
                 
                 grid.innerHTML = designs.map(d => {
                     const colors = getDesignColors(d.name);
+                    const builtin = !d.id;
+                    const actions = builtin
+                        ? `<button class="btn-sm" disabled title="Ships with the app in ./verification-designs — add a DB row to edit it.">Built-in</button>`
+                        : `<button class="btn-sm" onclick="openEditModal(${d.id})">Edit</button>
+                           <button class="btn-sm danger" onclick="deleteDesign(${d.id}, '${d.name}')">Delete</button>`;
                     return `
                     <div class="design-card">
                         <div class="design-preview" style="background:${colors.bg};">
@@ -236,13 +241,13 @@
                             </div>
                         </div>
                         <div class="design-card-body">
-                            <h3>${d.name}</h3>
+                            <h3 title="Stored on the link as: ${d.key}">${d.name}</h3>
                             <div class="design-meta">
                                 <span class="meta-${d.status === 'active' ? 'active' : 'disabled'}">${d.status.toUpperCase()}</span>
+                                ${builtin ? '<span class="meta-disabled">ON DISK</span>' : ''}
                             </div>
                             <div class="design-actions">
-                                <button class="btn-sm" onclick="openEditModal(${d.id})">Edit</button>
-                                <button class="btn-sm danger" onclick="deleteDesign(${d.id}, '${d.name}')">Delete</button>
+                                ${actions}
                             </div>
                         </div>
                     </div>`;

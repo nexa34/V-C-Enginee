@@ -90,7 +90,13 @@ router.get('/', userAuth, async (req, res) => {
 router.get('/designs', userAuth, async (req, res) => {
   try {
     const [designs] = await db.query("SELECT id, name, thumbnail_url FROM verification_designs WHERE status = 'active' ORDER BY name ASC");
-    res.json(designs);
+    // Merge DB rows with the design assets that ship in ./verification-designs
+    // (e.g. slider.html) so every selectable design is listed. Disk-only
+    // entries carry id: null / builtin: true. Each entry also carries a `key`
+    // (the slug the loader resolves to an asset, e.g. "minimal-clean" for the
+    // "Minimal Clean" row) and THAT is what the UI stores on the link, so the
+    // selected design always resolves to a real asset.
+    res.json(templateLoader.buildDesignList(designs));
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

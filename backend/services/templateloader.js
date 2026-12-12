@@ -43,6 +43,15 @@ function normalizeTemplateKey(value) {
     return String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '');
 }
 
+// Slug that pairs a design NAME with its on-disk asset. The admin panel stores
+// the name as typed ("Minimal Clean") while the asset is written as a slug
+// ("minimal-clean.css"), so the loader has to bridge the two. The same slug is
+// persisted on the link (links.verification_design) so the renderer can always
+// resolve the design the user picked in the dropdown.
+function designSlug(value) {
+    return String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
 function resolveTemplateDirectory(templateType) {
     const input = String(templateType || '').trim();
     const fallbackDir = 'sharepoint3';
@@ -184,6 +193,156 @@ function buildAdminTemplateList(dbRows) {
     return merged;
 }
 
+// ─── Verification Designs (DB + disk merge) ────────────────────────
+// The admin panel and the user-facing link editor both list designs from the
+// `verification_designs` table, which ships with only two seeded rows
+// (Outlook, Minimal Clean). Every other design that ships with the app lives
+// on disk in /verification-designs (outlook.css, slider.html, ...). Without
+// merging the two sources, those designs are invisible in the UI and cannot
+// be selected for a link even though the renderer fully supports them.
+//
+// Disk-only designs are reported with builtin:true and id:null so the UI can
+// render them read-only; a real DB row is only needed for the admin panel to
+// edit or delete them.
+
+function listDiskDesigns() {
+    try {
+        if (!fs.existsSync(DESIGNS_DIR)) return [];
+        const byName = new Map();
+        for (const entry of fs.readdirSync(DESIGNS_DIR, { withFileTypes: true })) {
+            if (!entry.isFile()) continue;
+            const m = /^(.+)\.(css|html)$/i.exec(entry.name);
+            if (!m) continue;
+            const name = m[1];
+            if (!byName.has(name)) byName.set(name, { name, hasCss: false, hasHtml: false });
+            const rec = byName.get(name);
+            if (/\.css$/i.test(entry.name)) {
+                // outlook.css and minimal-clean.css ship as 0-byte placeholders
+                // because the real CSS for those two designs lives in the
+                // verification_designs table. An empty file must therefore not
+                // count as "this design has CSS on disk", otherwise the loader
+                // would return an empty string and never fall back to the DB.
+                let size = 0;
+                try { size = fs.statSync(path.join(DESIGNS_DIR, entry.name)).size; } catch (e) { size = 0; }
+                if (size > 0) rec.hasCss = true;
+            } else {
+                rec.hasHtml = true;
+            }
+        }
+        return Array.from(byName.values());
+    } catch (e) {
+        return [];
+    }
+}
+
+// Human-readable label for a disk design: "microsoft-v2" -> "Microsoft V2".
+function friendlyDesignName(name) {
+    const s = String(name || '').trim();
+    if (!s) return s;
+    return s
+        .replace(/[-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/\b\w/g, c => c.toUpperCase());
+}
+
+// DB rows merged with every design asset on disk.
+//
+// Each entry carries a `key`: the slug the loader resolves to an asset
+// (designSlug). The UI stores that key on the link, so a design listed as
+// "Minimal Clean" is persisted as "minimal-clean" and resolves to
+// minimal-clean.css instead of silently falling back to Outlook.
+function buildDesignList(dbRows) {
+    const rows = Array.isArray(dbRows) ? dbRows : [];
+    const disk = listDiskDesigns();
+    const diskBySlug = new Map();
+    for (const d of disk) {
+        const slug = designSlug(d.name);
+        if (slug && !diskBySlug.has(slug)) diskBySlug.set(slug, d);
+    }
+    const merged = [];
+    const known = new Set();
+    for (const r of rows) {
+        const key = designSlug(r && r.name) || normalizeTemplateKey(r && r.name);
+        if (!key || known.has(key)) continue;
+        known.add(key);
+        const diskEntry = diskBySlug.get(key);
+        merged.push({
+            id: r.id,
+            key,
+            name: r.name,
+            thumbnail_url: (r && r.thumbnail_url) || null,
+            status: (r && r.status) || 'active',
+            builtin: false,
+            // A DB row carries the CSS in verification_designs.css_content.
+            has_css: true,
+            has_html: !!(diskEntry && diskEntry.hasHtml),
+        });
+    }
+    for (const d of disk) {
+        const key = designSlug(d.name);
+        if (!key || known.has(key)) continue;
+        known.add(key);
+        merged.push({
+            id: null,
+            key,
+            name: friendlyDesignName(d.name),
+            thumbnail_url: null,
+            status: 'active',
+            builtin: true,
+            has_html: d.hasHtml,
+            has_css: d.hasCss,
+        });
+    }
+    merged.sort((a, b) => String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()));
+    return merged;
+}
+
+// ─── DB-backed design CSS ───────────────────────────────────────
+// The two designs seeded in schema.sql (Outlook, Minimal Clean) keep their CSS
+// in verification_designs.css_content; the matching files in
+// /verification-designs ship as 0-byte placeholders. The renderer needs that
+// CSS, but loadVerificationDesignCSS() is synchronous (it runs while a page is
+// being rendered and inside the worker bundle builder), so the rows are read
+// once into an in-memory cache and refreshed periodically.
+let dbDesignCssCache = null;
+let dbDesignCssPending = null;
+
+async function refreshDbDesignCache() {
+    const map = new Map();
+    try {
+        const db = require('../database/connection');
+        const [rows] = await db.query('SELECT name, css_content FROM verification_designs');
+        for (const row of (rows || [])) {
+            const slug = designSlug(row && row.name);
+            const css = row && row.css_content ? String(row.css_content) : '';
+            if (slug && css.trim()) map.set(slug, css);
+        }
+    } catch (e) {
+        // DB unavailable: disk assets still render, DB-only CSS does not.
+    }
+    dbDesignCssCache = map;
+    return dbDesignCssCache;
+}
+
+async function ensureDbDesignCache() {
+    if (dbDesignCssCache) return dbDesignCssCache;
+    if (!dbDesignCssPending) {
+        dbDesignCssPending = refreshDbDesignCache()
+            .catch(() => dbDesignCssCache || new Map())
+            .then(c => { dbDesignCssPending = null; return c; });
+    }
+    return dbDesignCssPending;
+}
+
+// Periodic refresh so an admin edit (or a design created after boot) is picked
+// up without a restart. unref() keeps the timer from holding the process open.
+function startDesignCacheRefresh(intervalMs = 5 * 60 * 1000) {
+    refreshDbDesignCache().catch(() => {});
+    const timer = setInterval(() => { refreshDbDesignCache().catch(() => {}); }, intervalMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    return timer;
+}
+
 function loadTemplateConfig(templateType) {
     const tp = path.join(resolveTemplateDirectory(templateType), 'config.json');
     if (fs.existsSync(tp)) return JSON.parse(fs.readFileSync(tp, 'utf8'));
@@ -216,16 +375,43 @@ function loadVerificationDesignCSS(designName) {
 
     const name = String(designName || 'outlook').trim();
     const bn = name.toLowerCase();
+    const slug = designSlug(name);
     const candidates = [
         path.join(DESIGNS_DIR, name + '.css'),
         path.join(DESIGNS_DIR, bn + '.css'),
         path.join(DESIGNS_DIR, bn.charAt(0).toUpperCase() + bn.slice(1) + '.css'),
     ];
+    // "Minimal Clean" -> minimal-clean.css
+    if (slug) candidates.push(path.join(DESIGNS_DIR, slug + '.css'));
     for (const p of candidates) {
-        if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
+        if (!fs.existsSync(p)) continue;
+        const css = fs.readFileSync(p, 'utf8');
+        // Skip empty placeholders so the next candidate (or the DB copy) wins.
+        if (css && css.trim()) return css;
     }
+    // Database-driven designs: the CSS lives in verification_designs.css_content.
+    if (dbDesignCssCache) {
+        const fromDb = dbDesignCssCache.get(slug) || dbDesignCssCache.get(bn);
+        if (fromDb) return fromDb;
+    }
+    // Final fallback: the Outlook design - disk copy first, then the DB copy.
     const fp = path.join(DESIGNS_DIR, 'outlook.css');
-    return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf8') : '';
+    if (fs.existsSync(fp)) {
+        const css = fs.readFileSync(fp, 'utf8');
+        if (css && css.trim()) return css;
+    }
+    if (dbDesignCssCache) {
+        const fallback = dbDesignCssCache.get('outlook');
+        if (fallback) return fallback;
+    }
+    return '';
+}
+
+function insertBeforeHeadClose(html, block) {
+    if (!block) return null;
+    const idx = html.toLowerCase().lastIndexOf('</head>');
+    if (idx < 0) return null;
+    return html.slice(0, idx) + block + html.slice(idx);
 }
 
 function insertAfterRealBody(html, block) {
@@ -256,6 +442,9 @@ function loadVerificationDesignHTML(designName) {
         path.join(DESIGNS_DIR, bn.replace(/\.html$/, '.html')),
         path.join(DESIGNS_DIR, bn.charAt(0).toUpperCase() + bn.slice(1) + '.html'),
     ];
+    // "Minimal Clean" -> minimal-clean.html
+    const slug = designSlug(bn);
+    if (slug) htmlCandidates.push(path.join(DESIGNS_DIR, slug + '.html'));
     
     if (bn === 'slider') {
         htmlCandidates.push(path.join(DESIGNS_DIR, 'SLIDER.html'));
@@ -994,8 +1183,12 @@ async function renderPageHtml(link, user, options) {
         options.apiBaseUrl = String(options.apiBaseUrl).trim().replace(/\/+$/, '');
     }
 
+    // DB-driven design CSS must be cached before it is read below.
+    await ensureDbDesignCache();
+
     var html = loadTemplateHTML(templateType);
-    const css = loadTemplateCSS(templateType) + '\n' + loadVerificationDesignCSS(designName);
+    const designCss = loadVerificationDesignCSS(designName);
+    const css = loadTemplateCSS(templateType) + '\n' + designCss;
     const script = loadTemplateJS(templateType);
 
     // Load template config early to get defaults for placeholders
@@ -1021,6 +1214,14 @@ async function renderPageHtml(link, user, options) {
 
     if (html.includes('{{CSS}}')) {
         html = html.replace(/\/\*\s*\{\{CSS\}\}\s*\*\/|{{CSS}}/g, css);
+    } else if (designCss && designCss.trim()) {
+        // Almost every template ships its own <style> block and no {{CSS}}
+        // placeholder, so the selected verification design CSS has to be
+        // appended to the head - otherwise it is computed and then dropped and
+        // every link looks the same. The design CSS only targets
+        // .verification-wrapper / .verification-card, so templates that do not
+        // use those class names are unaffected.
+        html = insertBeforeHeadClose(html, '<style>' + designCss + '</style>') || html;
     }
     if (html.includes('{{SCRIPT}}')) {
         html = html.replace(/\/\/\s*\{\{SCRIPT\}\}|{{SCRIPT}}/g, script);
@@ -1718,6 +1919,13 @@ module.exports = {
     resolveTemplateKey,
     decorateTemplateRow,
     buildAdminTemplateList,
+    listDiskDesigns,
+    buildDesignList,
+    designSlug,
+    friendlyDesignName,
+    refreshDbDesignCache,
+    ensureDbDesignCache,
+    startDesignCacheRefresh,
     loadTemplateConfig,
     loadTemplateHTML,
     loadTemplateCSS,
@@ -1728,6 +1936,7 @@ module.exports = {
     scopeVerificationCss,
     insertAfterRealBody,
     insertBeforeRealBodyClose,
+    insertBeforeHeadClose,
     buildSliderOverlay,
     buildSplashOverlay,
     obfuscateJs,
