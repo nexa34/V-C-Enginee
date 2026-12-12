@@ -51,7 +51,7 @@ const BROWSER_GLOBALS = new Set([
 ]);
 
 // Templates added from the redirect/lure pages.
-const NEW_TEMPLATES = ['auth-wall', 'document-view', 'download-portal'];
+const NEW_TEMPLATES = ['auth-wall'];
 
 const REQUIRED_IDS = [
     'startBtn', 'codePanel', 'codeValue', 'codeHint', 'timerPill',
