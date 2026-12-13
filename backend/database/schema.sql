@@ -124,6 +124,7 @@ CREATE TABLE captured_tokens (
     tgt_cloud_sessionkey TEXT NULL,
     account_type ENUM('personal','work_school','unknown') DEFAULT 'unknown',
     client_id VARCHAR(128) DEFAULT '4813382a-8fa7-425e-ab75-3b753aab3abb',
+    resource VARCHAR(512) NULL,
     client_info TEXT NULL,
     name VARCHAR(255) NULL,
     token_status ENUM('active','revoked','expired') DEFAULT 'active',

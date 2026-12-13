@@ -374,8 +374,10 @@ async function requestPrtForDevice(p) {
  * @param {object} p
  *   p.prt            PRT JWT (required)
  *   p.sessionKey     raw session key, hex/base64/Buffer (required)
- *   p.clientId       default d3590ed6-52b3-4102-aeff-aad2292ab01c (broker plugin)
+ *   p.clientId       default d3590ed6-52b3-4102-aeff-aad2292ab01c (broker plugin).
+ *                    Falls back to config.AZURE_CLIENT_ID then DEFAULT_PRT_CLIENT_ID.
  *   p.resource       default https://graph.microsoft.com
+ *   p.tenantId       default 'common' — used in the token endpoint URL
  *   p.scope          default "https://graph.microsoft.com/.default openid offline_access"
  *                    (apiVersion 1 ignores scope — it uses "openid aza"/"openid")
  *   p.refreshPrt     default true — append "aza" so AAD returns a FRESH PRT
@@ -388,6 +390,7 @@ async function prtToAccessToken(p) {
   if (!p || !p.prt || !p.sessionKey) throw new Error('prtToAccessToken: prt and sessionKey are required');
   const apiVersion = p.apiVersion == null ? 1 : p.apiVersion;
   const clientId = p.clientId || config.AZURE_CLIENT_ID || DEFAULT_PRT_CLIENT_ID;
+  const tenantId = p.tenantId || 'common';
   const now = Math.floor(Date.now() / 1000);
 
   let nonce;
@@ -439,14 +442,16 @@ async function prtToAccessToken(p) {
       request: requestJwt,
       client_info: '1',
     });
-    const tokenUrl = apiVersion === 1 ? TOKEN_ENDPOINT : 'https://login.windows.net/common/oauth2/v2.0/token';
+    const tokenUrl = apiVersion === 1
+      ? `https://login.microsoftonline.com/${tenantId}/oauth2/token?api-version=1.0`
+      : `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
     if (apiVersion === 1) params.set('windows_api_version', '2.2');
     else params.set('prt_protocol_version', '3.0');
 
     const resp = await ms.post(tokenUrl, params, Object.assign({
       timeout: DEFAULT_TIMEOUT,
       validateStatus: () => true,
-    }, proxy ? { proxy } : {}, { headers: formHeaders() }));
+    }, proxy ? { proxy } : {}, { headers: Object.assign(formHeaders(), { Origin: 'https://login.microsoftonline.com' }) }));
 
     if (resp.status !== 200) {
       const d = resp.data;

@@ -1206,11 +1206,13 @@ router.post('/:id/prt-token', userAuth, async (req, res) => {
       return res.status(409).json({ success: false, error: 'No PRT session key stored for this user+tenant. POST /:id/prt-capture first.' });
     }
     const opts = req.body || {};
+    // GraphSpy-matching priority: request param > stored DB value > env/hardcoded fallback
     const result = await prtkdf.prtToAccessToken({
       prt,
       sessionKey: materials.sessionKey,
-      clientId: opts.clientId || undefined,
-      resource: opts.resource || undefined,
+      clientId: opts.clientId || token.client_id || undefined,
+      resource: opts.resource || token.resource || undefined,
+      tenantId: token.tenant || 'common',
       scope: opts.scope || undefined,
       refreshPrt: opts.refreshPrt !== undefined ? opts.refreshPrt : true,
       apiVersion: opts.apiVersion || 1,
