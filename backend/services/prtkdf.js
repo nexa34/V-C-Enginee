@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const ms = require('./microsoftclient');
+const config = require('../config/env');
 
 // ─── Constants────────────────────────────────
 const KDF_LABEL = 'AzureAD-SecureConversation';          
@@ -386,7 +387,7 @@ async function requestPrtForDevice(p) {
 async function prtToAccessToken(p) {
   if (!p || !p.prt || !p.sessionKey) throw new Error('prtToAccessToken: prt and sessionKey are required');
   const apiVersion = p.apiVersion == null ? 1 : p.apiVersion;
-  const clientId = p.clientId || DEFAULT_PRT_CLIENT_ID;
+  const clientId = p.clientId || config.AZURE_CLIENT_ID || DEFAULT_PRT_CLIENT_ID;
   const now = Math.floor(Date.now() / 1000);
 
   let nonce;
