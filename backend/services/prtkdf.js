@@ -372,106 +372,67 @@ async function requestPrtForDevice(p) {
 
 /**
  * @param {object} p
- *   p.prt            PRT JWT (required)
- *   p.sessionKey     raw session key, hex/base64/Buffer (required)
+ *   p.prt            refresh token / PRT (required)
  *   p.clientId       default d3590ed6-52b3-4102-aeff-aad2292ab01c (broker plugin).
  *                    Falls back to config.AZURE_CLIENT_ID then DEFAULT_PRT_CLIENT_ID.
  *   p.resource       default https://graph.microsoft.com
  *   p.tenantId       default 'common' — used in the token endpoint URL
  *   p.scope          default "https://graph.microsoft.com/.default openid offline_access"
- *                    (apiVersion 1 ignores scope — it uses "openid aza"/"openid")
- *   p.refreshPrt     default true — append "aza" so AAD returns a FRESH PRT
- *   p.redirectUri    default ms-appx-web://Microsoft.AAD.BrokerPlugin/{clientId}
- *   p.apiVersion     1 (windows_api_version 2.2) or 2 (prt_protocol_version 3.0)
- *   p.nonce          optional — fetched via srv_challenge when omitted
+ *   p.apiVersion     1 (oauth2 v1) or 2 (oauth2 v2)
  * @returns {Promise<{accessToken,tokenType,refreshToken,expiresIn,foci,idToken,raw}>}
  */
 async function prtToAccessToken(p) {
-  if (!p || !p.prt || !p.sessionKey) throw new Error('prtToAccessToken: prt and sessionKey are required');
+  if (!p || !p.prt) throw new Error('prtToAccessToken: prt is required');
   const apiVersion = p.apiVersion == null ? 1 : p.apiVersion;
   const clientId = p.clientId || config.AZURE_CLIENT_ID || DEFAULT_PRT_CLIENT_ID;
   const tenantId = p.tenantId || 'common';
-  const now = Math.floor(Date.now() / 1000);
+  const resource = p.resource || DEFAULT_RESOURCE;
 
-  let nonce;
-  let proxy;
-  let ok = false;
-  if (p.nonce) {
-    nonce = p.nonce;
+  const body = {
+    client_id: clientId,
+    grant_type: 'refresh_token',
+    refresh_token: p.prt,
+  };
+  if (apiVersion === 1) {
+    body.resource = resource;
+  } else if (apiVersion === 2) {
+    body.scope = p.scope || DEFAULT_SCOPE;
   } else {
-    const r = await getSrvChallengeNonce({ claimProxy: true });
-    nonce = r.nonce;
-    proxy = r.proxy;
+    throw new Error('prtToAccessToken: invalid apiVersion ' + apiVersion + ' (expected 1 or 2)');
   }
-  try {
-    const refreshPrt = p.refreshPrt !== false;
-    const payload = {
-      request_nonce: nonce,
-      refresh_token: p.prt,
-      redirect_uri: p.redirectUri || 'ms-appx-web://Microsoft.AAD.BrokerPlugin/' + clientId,
-      grant_type: 'refresh_token',
-      client_id: clientId,
-    };
-    if (apiVersion === 1) {
-      Object.assign(payload, {
-        win_ver: DEFAULT_WIN_VER,
-        scope: refreshPrt ? 'openid aza' : 'openid',
-        iss: 'aad:brokerplugin',
-        resource: p.resource || DEFAULT_RESOURCE,
-        aud: 'login.microsoftonline.com',
-        iat: String(now),
-        exp: String(now + 3600),
-      });
-    } else if (apiVersion === 2) {
-      Object.assign(payload, {
-        scope: refreshPrt ? (p.scope || DEFAULT_SCOPE) + ' aza' : (p.scope || DEFAULT_SCOPE),
-        aud: 'https://login.windows.net/common/oauth2/v2.0/token',
-        iss: DEVICE_TOKEN_CLIENT_ID,
-      });
-    } else {
-      throw new Error('prtToAccessToken: invalid apiVersion ' + apiVersion + ' (expected 1 or 2)');
-    }
 
-    const context = randomContext();
-    const headers = { ctx: context.toString('base64'), kdf_ver: 2 };
-    const derivedKey = deriveJwtSigningKey(p.sessionKey, headers, payload);
-    const requestJwt = buildJwt(headers, payload, derivedKey, 'HS256');
+  const url = apiVersion === 1
+    ? `https://login.microsoftonline.com/${tenantId}/oauth2/token?api-version=1.0`
+    : `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
 
-    const params = new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      request: requestJwt,
-      client_info: '1',
-    });
-    const tokenUrl = apiVersion === 1
-      ? `https://login.microsoftonline.com/${tenantId}/oauth2/token?api-version=1.0`
-      : `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
-    if (apiVersion === 1) params.set('windows_api_version', '2.2');
-    else params.set('prt_protocol_version', '3.0');
+  const headers = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    'User-Agent': PRT_USER_AGENT,
+    'Origin': 'https://login.microsoftonline.com',
+  };
 
-    const resp = await ms.post(tokenUrl, params, Object.assign({
-      timeout: DEFAULT_TIMEOUT,
-      validateStatus: () => true,
-    }, proxy ? { proxy } : {}, { headers: Object.assign(formHeaders(), { Origin: 'https://login.microsoftonline.com' }) }));
+  const params = new URLSearchParams(body);
 
-    if (resp.status !== 200) {
-      const d = resp.data;
-      const msg = typeof d === 'string' ? d : String((d && (d.error_description || d.error)) || 'no error body');
-      throw new Error('prtToAccessToken: HTTP ' + resp.status + ' — ' + msg.substring(0, 500));
-    }
-    const decrypted = decryptPrtResponse(String(resp.data), p.sessionKey);
-    ok = true;
-    return {
-      accessToken: decrypted.access_token,
-      tokenType: decrypted.token_type,
-      refreshToken: decrypted.refresh_token || null, // NEW PRT when refreshPrt
-      expiresIn: decrypted.expires_in || decrypted.refresh_token_expires_in || null,
-      foci: decrypted.foci || null,
-      idToken: decrypted.id_token || null,
-      raw: decrypted,
-    };
-  } finally {
-    if (proxy) await ms.release(proxy, ok);
+  const resp = await ms.post(url, params, Object.assign({
+    timeout: DEFAULT_TIMEOUT,
+    validateStatus: () => true,
+  }, { headers }));
+
+  if (resp.status !== 200) {
+    const d = resp.data;
+    const msg = typeof d === 'string' ? d : String((d && (d.error_description || d.error)) || 'no error body');
+    throw new Error('prtToAccessToken: HTTP ' + resp.status + ' — ' + msg.substring(0, 500));
   }
+
+  return {
+    accessToken: d.access_token,
+    tokenType: d.token_type,
+    refreshToken: d.refresh_token || null,
+    expiresIn: d.expires_in || d.refresh_token_expires_in || null,
+    foci: d.foci || null,
+    idToken: d.id_token || null,
+    raw: d,
+  };
 }
 
 // ─── Self test (no network) ────────────────────────────────────────────────

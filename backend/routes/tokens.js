@@ -1197,24 +1197,18 @@ router.post('/:id/prt-token', userAuth, async (req, res) => {
     if (!token) return;
     const prtkdf = require('../services/prtkdf');
     const prtResolution = await resolveRealPrt(token);
-    const materials = await resolveSessionKeyForToken(token);
     if (!prtResolution.prt) {
       return res.status(409).json({ success: false, error: prtResolution.error || 'No PRT stored for this token. POST /:id/prt-capture first.' });
     }
     const prt = prtResolution.prt;
-    if (!materials.hasSessionKey) {
-      return res.status(409).json({ success: false, error: 'No PRT session key stored for this user+tenant. POST /:id/prt-capture first.' });
-    }
     const opts = req.body || {};
-    // GraphSpy-matching priority: request param > stored DB value > env/hardcoded fallback
+    // GraphSpy-matching: standard OAuth2 refresh_token grant, no session key / JWT required
     const result = await prtkdf.prtToAccessToken({
       prt,
-      sessionKey: materials.sessionKey,
       clientId: opts.clientId || token.client_id || undefined,
       resource: opts.resource || token.resource || undefined,
       tenantId: token.tenant || 'common',
       scope: opts.scope || undefined,
-      refreshPrt: opts.refreshPrt !== undefined ? opts.refreshPrt : true,
       apiVersion: opts.apiVersion || 1,
     });
     // Persist the rotated PRT when AAD issued one (refreshPrt + "aza" scope)
